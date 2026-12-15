@@ -551,6 +551,67 @@ class SkillIndexTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "description must be a non-empty"):
             SkillIndex(self.skills_dir)
 
+    def test_non_ascii_skill_names_are_rejected(self) -> None:
+        """Reject a skill name that contains characters outside ASCII."""
+        path = self.write_raw_skill(
+            "a",
+            "---\n"
+            "name: caf\u00e9\n"
+            "description: Cafe skill\n"
+            "links: []\n"
+            "---\n"
+            "Cafe body\n",
+        )
+        with self.assertRaises(ValueError) as caught:
+            SkillIndex(self.skills_dir)
+        message = str(caught.exception)
+        self.assertIn(str(path), message)
+        self.assertIn("ASCII", message)
+        self.assertIn("caf\u00e9", message)
+
+    def test_case_insensitive_duplicate_names_are_rejected(self) -> None:
+        """Reject skill names that differ only by ASCII letter case."""
+        self.write_skill("a", "Alpha", "First skill", "First body")
+        self.write_skill("b", "alpha", "Second skill", "Second body")
+        with self.assertRaises(ValueError) as caught:
+            SkillIndex(self.skills_dir)
+        message = str(caught.exception)
+        self.assertIn("Duplicate skill name", message)
+        self.assertIn("'Alpha'", message)
+        self.assertIn("'alpha'", message)
+        self.assertIn("case-insensitively", message)
+
+    def test_ascii_names_may_contain_punctuation(self) -> None:
+        """Allow ASCII names that are not restricted to a slug character set."""
+        self.write_raw_skill(
+            "a",
+            "---\n"
+            'name: "Hello, World!"\n'
+            "description: Greeting skill\n"
+            "links: []\n"
+            "---\n"
+            "Hello body\n",
+        )
+        skill = SkillIndex(self.skills_dir).get("Hello, World!")
+        self.assertEqual(skill.contents(), "Hello body\n")
+
+    def test_case_insensitive_duplicate_links_are_rejected(self) -> None:
+        """Reject links that differ only by letter case."""
+        self.write_raw_skill(
+            "a",
+            "---\n"
+            "name: alpha\n"
+            "description: Alpha skill\n"
+            "links:\n"
+            "  - Beta\n"
+            "  - beta\n"
+            "---\n"
+            "Alpha body\n",
+        )
+        self.write_skill("b", "beta", "Beta skill", "Beta body")
+        with self.assertRaisesRegex(ValueError, "Skill links contain duplicates"):
+            SkillIndex(self.skills_dir)
+
 
 if __name__ == "__main__":
     unittest.main()

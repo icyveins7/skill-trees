@@ -283,6 +283,8 @@ class Skill:
 
         if not isinstance(name, str) or not name.strip() or name != name.strip():
             raise ValueError(f"Skill name must be a non-empty string in {self.path}")
+        if not name.isascii():
+            raise ValueError(f"Skill name must be ASCII in {self.path}: {name!r}")
         if not isinstance(description, str):
             raise ValueError(
                 f"Skill description must be a non-empty string in {self.path}"
@@ -299,10 +301,27 @@ class Skill:
             raise ValueError(
                 f"Skill links must be a list of non-empty names in {self.path}"
             )
-        if len(set(links)) != len(links):
+        link_keys = [self._canonical_name(link) for link in links]
+        if len(set(link_keys)) != len(link_keys):
             raise ValueError(f"Skill links contain duplicates in {self.path}")
 
         return name, description, tuple(links)
+
+    @staticmethod
+    def _canonical_name(name: str) -> str:
+        """Return the case-insensitive key for a skill name.
+
+        Parameters
+        ----------
+        name : str
+            Skill name. Indexed names are ASCII.
+
+        Returns
+        -------
+        str
+            Lowercase key used to detect and resolve look-alike names.
+        """
+        return name.lower()
 
     def summary(self) -> SkillSummary:
         """Return the discovery metadata for this skill.
@@ -413,13 +432,18 @@ class SkillIndex:
             raise ValueError(f"No SKILL.md files found under: {self.skills_dir}")
 
         skills: dict[str, Skill] = {}
+        by_lower: dict[str, str] = {}
         for skill_file in skill_files:
             skill = Skill(skill_file, allow_extra_keys=self._allow_extra_keys)
-            if skill.name in skills:
+            key = Skill._canonical_name(skill.name)
+            if key in by_lower:
+                other = skills[by_lower[key]]
                 raise ValueError(
-                    f"Duplicate skill name {skill.name!r} in "
-                    f"{skills[skill.name].path} and {skill_file}"
+                    f"Duplicate skill name {skill.name!r} in {skill_file} "
+                    f"collides with {other.name!r} in {other.path} "
+                    "when compared case-insensitively"
                 )
+            by_lower[key] = skill.name
             skills[skill.name] = skill
 
         for skill in skills.values():
