@@ -518,6 +518,39 @@ class SkillIndexTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate key"):
             SkillIndex(self.skills_dir, allow_extra_keys=True)
 
+    def test_block_description_keeps_content_without_trailing_newline(self) -> None:
+        """Accept a YAML block description by stripping trailing whitespace."""
+        self.write_raw_skill(
+            "a",
+            "---\n"
+            "name: alpha\n"
+            "description: |\n"
+            "  keep going\n"
+            "  ---\n"
+            "  still description\n"
+            "links: []\n"
+            "---\n"
+            "Body text\n",
+        )
+        skill = SkillIndex(self.skills_dir).get("alpha")
+        self.assertEqual(skill.description, "keep going\n---\nstill description")
+        self.assertEqual(skill.contents(), "Body text\n")
+
+    def test_blank_or_indented_descriptions_are_rejected(self) -> None:
+        """Reject descriptions that are empty or have leading whitespace."""
+        self.write_raw_skill(
+            "a",
+            "---\nname: alpha\ndescription: |\n\nlinks: []\n---\nBody\n",
+        )
+        with self.assertRaisesRegex(ValueError, "description must be a non-empty"):
+            SkillIndex(self.skills_dir)
+        self.write_raw_skill(
+            "a",
+            '---\nname: alpha\ndescription: "  hello"\nlinks: []\n---\nBody\n',
+        )
+        with self.assertRaisesRegex(ValueError, "description must be a non-empty"):
+            SkillIndex(self.skills_dir)
+
 
 if __name__ == "__main__":
     unittest.main()

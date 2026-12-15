@@ -283,11 +283,12 @@ class Skill:
 
         if not isinstance(name, str) or not name.strip() or name != name.strip():
             raise ValueError(f"Skill name must be a non-empty string in {self.path}")
-        if (
-            not isinstance(description, str)
-            or not description.strip()
-            or description != description.strip()
-        ):
+        if not isinstance(description, str):
+            raise ValueError(
+                f"Skill description must be a non-empty string in {self.path}"
+            )
+        description = description.rstrip()
+        if not description or description != description.lstrip():
             raise ValueError(
                 f"Skill description must be a non-empty string in {self.path}"
             )
