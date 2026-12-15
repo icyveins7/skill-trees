@@ -2,14 +2,33 @@
 
 from __future__ import annotations
 
+from typing import Annotated
+
 import yaml
 from fastmcp import FastMCP
+from pydantic import Field
 
 from skilltrees.index import SkillIndex, SkillSummary
+
+_SERVER_INSTRUCTIONS = (
+    "Navigate this directed skill graph one skill at a time. "
+    "Start from an entry skill or a search, read one skill, then follow "
+    "one of its links. "
+    "read_skill returns that skill's body plus a metadata-only list of "
+    "directly linked skills. "
+    "That list does not include their bodies, so call read_skill again to "
+    "open a link. "
+    "A search string matches when all of its words match; a list of strings "
+    "matches when any item matches."
+)
 
 
 class SkillTreeServer:
     """Expose indexed skills through a subclassable FastMCP server.
+
+    The server reports the skilltrees package version and instructions for
+    walking the skill graph: start from an entry skill or a search, read one
+    skill, then follow one of its links.
 
     Subclasses can override the tool methods or register additional tools on
     ``self.mcp`` after calling the base initializer.
@@ -38,7 +57,11 @@ class SkillTreeServer:
         self.index = index
         self._allow_search = allow_search
         self._expose_entry_skills = expose_entry_skills
-        self.mcp = FastMCP(name)
+        self.mcp = FastMCP(
+            name,
+            instructions=_SERVER_INSTRUCTIONS,
+            version=self._package_version(),
+        )
 
         self.mcp.tool(self.read_skill)
         if allow_search:
@@ -46,18 +69,36 @@ class SkillTreeServer:
         if expose_entry_skills:
             self.mcp.tool(self.list_entry_skills)
 
-    def read_skill(self, name: str) -> str:
-        """Read a skill and append link metadata or no-link guidance.
+    def read_skill(
+        self,
+        name: Annotated[
+            str,
+            Field(
+                description=(
+                    "Name of the skill to read. ASCII letter case is ignored; "
+                    "results use the skill's declared name."
+                )
+            ),
+        ],
+    ) -> str:
+        """Read one skill and list the skills it links to.
+
+        Skills form a directed graph. Each skill has a body and optional
+        links to other skills. The response is that skill's body, then a
+        metadata-only list of the directly linked skills (name, description,
+        and their links). That list does not include linked bodies; call
+        read_skill again for each skill you decide to open. When a skill has
+        no links, the response suggests other ways to continue.
 
         Parameters
         ----------
         name : str
-            Name of the skill to read.
+            Skill name to read. Any ASCII case resolves to the declared name.
 
         Returns
         -------
         str
-            Skill contents followed by linked metadata or guidance.
+            Skill body followed by linked-skill metadata or continuation guidance.
         """
         skill = self.index.get(name)
         content = skill.contents()
@@ -92,8 +133,26 @@ class SkillTreeServer:
 
         return f"{content.rstrip()}{postcontentstring}"
 
-    def search_skills(self, query: str | list[str]) -> list[str]:
-        """Search skill names and descriptions.
+    def search_skills(
+        self,
+        query: Annotated[
+            str | list[str],
+            Field(
+                description=(
+                    "Search query against skill names and descriptions. "
+                    "A string matches only when every whitespace-separated "
+                    "word appears. A list of strings matches when any item "
+                    "matches; each item uses the same all-words rule."
+                )
+            ),
+        ],
+    ) -> list[str]:
+        """Search skill names and descriptions for a place to start.
+
+        Results are declared skill names in alphabetical order, not skill
+        bodies. Read a result with read_skill, then follow one of its links.
+        A string query matches only when every word matches. A list of
+        strings matches when any item matches.
 
         Parameters
         ----------
@@ -109,12 +168,17 @@ class SkillTreeServer:
         return self.index.search(query)
 
     def list_entry_skills(self) -> list[str]:
-        """List explicitly selected entry skill names.
+        """List the configured entry skills.
+
+        Entry skills are chosen by the server and are not inferred from the
+        graph. They are starting points: pick one, read it with read_skill,
+        then follow one of its links. This tool returns names only.
 
         Returns
         -------
         list[str]
-            Configured entry skill names.
+            Configured entry skill names, in selection order. Empty when none
+            are configured.
         """
         return self.index.entry_skills
 
@@ -133,3 +197,16 @@ class SkillTreeServer:
             YAML representation of the summaries.
         """
         return yaml.safe_dump(summaries, sort_keys=False, allow_unicode=True).rstrip()
+
+    @staticmethod
+    def _package_version() -> str:
+        """Return this package's version.
+
+        Returns
+        -------
+        str
+            Version declared by the skilltrees package.
+        """
+        from skilltrees import __version__
+
+        return __version__

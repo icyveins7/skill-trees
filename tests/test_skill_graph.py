@@ -655,6 +655,53 @@ class SkillIndexTests(unittest.TestCase):
         self.assertEqual(index.entry_skills, ["Alpha"])
         self.assertEqual(index.get("Alpha").contents(), "Alpha body")
 
+    def test_server_reports_package_version_and_navigation_instructions(self) -> None:
+        """Expose the skilltrees version and a short guide for walking the graph."""
+        import fastmcp
+
+        from skilltrees import __version__
+
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
+        server = SkillTreeServer(SkillIndex(self.skills_dir))
+        instructions = (server.mcp.instructions or "").lower()
+
+        self.assertEqual(server.mcp.version, __version__)
+        self.assertNotEqual(server.mcp.version, fastmcp.__version__)
+        self.assertIn("entry skill", instructions)
+        self.assertIn("search", instructions)
+        self.assertIn("read one skill", instructions)
+        self.assertIn("link", instructions)
+        self.assertIn("metadata", instructions)
+
+    def test_tool_descriptions_explain_the_skill_graph(self) -> None:
+        """Describe read, search, and entry tools, including their parameters."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
+        server = SkillTreeServer(
+            SkillIndex(self.skills_dir),
+            allow_search=True,
+            expose_entry_skills=True,
+        )
+        tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
+
+        read_skill = tools["read_skill"]
+        read_description = read_skill.description.lower()
+        self.assertIn("directed graph", read_description)
+        self.assertIn("metadata", read_description)
+        self.assertIn("does not include linked bodies", read_description)
+        name_description = read_skill.parameters["properties"]["name"]["description"]
+        self.assertIn("declared name", name_description.lower())
+
+        search = tools["search_skills"]
+        query_description = search.parameters["properties"]["query"]["description"]
+        self.assertIn("every", query_description.lower())
+        self.assertIn("any item", query_description.lower())
+        self.assertIn("every word", search.description.lower())
+
+        entry = tools["list_entry_skills"]
+        self.assertIn("not inferred", entry.description.lower())
+        self.assertIn("read_skill", entry.description)
+        self.assertEqual(entry.parameters.get("properties"), {})
+
 
 if __name__ == "__main__":
     unittest.main()
