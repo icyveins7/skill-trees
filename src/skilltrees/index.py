@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 import yaml
 
@@ -29,7 +29,33 @@ class Skill:
             If the file or its frontmatter is invalid.
         """
         self._path = Path(path)
-        metadata, self._body_offset = self._load_frontmatter()
+        try:
+            with self.path.open("rb") as stream:
+                opening_line = stream.readline()
+                if opening_line.strip() != b"---":
+                    raise ValueError(f"Missing YAML frontmatter in {self.path}")
+
+                frontmatter_lines: list[bytes] = []
+                while True:
+                    line = stream.readline()
+                    if not line:
+                        raise ValueError(f"Unclosed YAML frontmatter in {self.path}")
+                    if line.strip() == b"---":
+                        self._body_offset = stream.tell()
+                        break
+                    frontmatter_lines.append(line)
+        except OSError as exc:
+            raise ValueError(f"Could not read skill file {self.path}: {exc}") from exc
+
+        try:
+            frontmatter = b"".join(frontmatter_lines).decode("utf-8")
+            metadata = yaml.safe_load(frontmatter)
+        except (UnicodeDecodeError, yaml.YAMLError) as exc:
+            raise ValueError(
+                f"Invalid YAML frontmatter in {self.path}: {exc}"
+            ) from exc
+        if not isinstance(metadata, dict):
+            raise ValueError(f"YAML frontmatter must be a mapping in {self.path}")
 
         name = metadata.get("name")
         description = metadata.get("description")
@@ -100,49 +126,6 @@ class Skill:
             raise ValueError(
                 f"Could not read skill body from {self.path}: {exc}"
             ) from exc
-
-    def _load_frontmatter(self) -> tuple[dict[str, Any], int]:
-        """Read and parse the YAML frontmatter without loading the body.
-
-        Returns
-        -------
-        tuple[dict[str, Any], int]
-            Parsed metadata and the byte offset where the body begins.
-
-        Raises
-        ------
-        ValueError
-            If the file has invalid or unreadable frontmatter.
-        """
-        try:
-            with self.path.open("rb") as stream:
-                opening_line = stream.readline()
-                if opening_line.strip() != b"---":
-                    raise ValueError(f"Missing YAML frontmatter in {self.path}")
-
-                frontmatter_lines: list[bytes] = []
-                while True:
-                    line = stream.readline()
-                    if not line:
-                        raise ValueError(f"Unclosed YAML frontmatter in {self.path}")
-                    if line.strip() == b"---":
-                        body_offset = stream.tell()
-                        break
-                    frontmatter_lines.append(line)
-        except OSError as exc:
-            raise ValueError(f"Could not read skill file {self.path}: {exc}") from exc
-
-        try:
-            frontmatter = b"".join(frontmatter_lines).decode("utf-8")
-            metadata = yaml.safe_load(frontmatter)
-        except (UnicodeDecodeError, yaml.YAMLError) as exc:
-            raise ValueError(
-                f"Invalid YAML frontmatter in {self.path}: {exc}"
-            ) from exc
-        if not isinstance(metadata, dict):
-            raise ValueError(f"YAML frontmatter must be a mapping in {self.path}")
-
-        return metadata, body_offset
 
     def summary(self) -> SkillSummary:
         """Return the discovery metadata for this skill.
