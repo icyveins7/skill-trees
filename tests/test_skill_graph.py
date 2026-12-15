@@ -311,6 +311,59 @@ class SkillIndexTests(unittest.TestCase):
             index.get("alpha").contents()
         self.assertEqual(index.get("alpha").links, ("beta",))
 
+    def test_reload_rebuilds_snapshot_and_keeps_entry_skills(self) -> None:
+        """Rebuild metadata while keeping entry skills that still exist."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body", ("beta",))
+        self.write_skill("b", "beta", "Beta skill", "Beta body")
+        index = SkillIndex(self.skills_dir)
+        index.entry_skills = ["alpha"]
+        path = self.skills_dir / "a" / "SKILL.md"
+        path.write_text(
+            "---\n"
+            "name: alpha\n"
+            "description: Alpha revised\n"
+            "links:\n"
+            "  - beta\n"
+            "---\n"
+            "Revised body\n",
+            encoding="utf-8",
+        )
+
+        self.assertEqual(index.get("alpha").description, "Alpha skill")
+        index.reload()
+        skill = index.get("alpha")
+        self.assertEqual(index.entry_skills, ["alpha"])
+        self.assertEqual(skill.description, "Alpha revised")
+        self.assertEqual(skill.contents(), "Revised body\n")
+
+    def test_failed_reload_keeps_the_previous_snapshot(self) -> None:
+        """Leave the index in place when a rebuild cannot complete."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
+        self.write_skill("b", "beta", "Beta skill", "Beta body")
+        index = SkillIndex(self.skills_dir)
+        index.entry_skills = ["alpha"]
+        alpha_path = self.skills_dir / "a" / "SKILL.md"
+
+        alpha_path.write_text("not a skill file\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Missing YAML frontmatter"):
+            index.reload()
+        self.assertEqual(index.skill_names, ["alpha", "beta"])
+        self.assertEqual(index.get("alpha").description, "Alpha skill")
+
+        alpha_path.write_text(
+            "---\n"
+            "name: omega\n"
+            "description: Omega skill\n"
+            "links: []\n"
+            "---\n"
+            "Omega body\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "entry skill"):
+            index.reload()
+        self.assertEqual(index.skill_names, ["alpha", "beta"])
+        self.assertEqual(index.entry_skills, ["alpha"])
+
 
 if __name__ == "__main__":
     unittest.main()

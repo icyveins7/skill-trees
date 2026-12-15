@@ -115,7 +115,8 @@ class Skill:
                 "Skill index is stale and must be rebuilt "
                 f"for {self.path}: name or links changed since indexing "
                 f"(indexed name {self._name!r}, links {list(self._links)!r}; "
-                f"file now has name {name!r}, links {list(links)!r})."
+                f"file now has name {name!r}, links {list(links)!r}). "
+                "Call SkillIndex.reload() to rebuild the snapshot."
             )
         return body
 
@@ -211,7 +212,11 @@ class Skill:
 
 
 class SkillIndex:
-    """Index skills and their directed links from a directory tree."""
+    """Index skills and their directed links from a directory tree.
+
+    Names, descriptions, and links are a snapshot. Call ``reload`` after
+    they change. Skill bodies are re-read from disk.
+    """
 
     def __init__(
         self,
@@ -242,32 +247,59 @@ class SkillIndex:
             raise ValueError(f"Unsupported link mode: {link_mode!r}")
 
         self.skills_dir = Path(skills_dir)
+        self._entry_skills: list[str] = []
+        self._skills: dict[str, Skill] = {}
+        self.reload()
+
+    def reload(self) -> None:
+        """Rebuild the skill snapshot from SKILL.md files on disk.
+
+        Entry skills are kept when every selected name is still indexed.
+        If rebuilding fails, the previous snapshot is left unchanged.
+
+        Raises
+        ------
+        FileNotFoundError
+            If the skills directory does not exist.
+        ValueError
+            If a skill file or link is invalid, or a selected entry skill is
+            no longer indexed.
+        """
         if not self.skills_dir.is_dir():
-            raise FileNotFoundError(f"Skills directory does not exist: {self.skills_dir}")
+            raise FileNotFoundError(
+                f"Skills directory does not exist: {self.skills_dir}"
+            )
 
         skill_files = sorted(self.skills_dir.rglob("SKILL.md"))
         if not skill_files:
             raise ValueError(f"No SKILL.md files found under: {self.skills_dir}")
 
-        self._skills: dict[str, Skill] = {}
+        skills: dict[str, Skill] = {}
         for skill_file in skill_files:
             skill = Skill(skill_file)
-            if skill.name in self._skills:
+            if skill.name in skills:
                 raise ValueError(
                     f"Duplicate skill name {skill.name!r} in "
-                    f"{self._skills[skill.name].path} and {skill_file}"
+                    f"{skills[skill.name].path} and {skill_file}"
                 )
-            self._skills[skill.name] = skill
+            skills[skill.name] = skill
 
-        for skill in self._skills.values():
+        for skill in skills.values():
             for linked_name in skill.links:
-                if linked_name not in self._skills:
+                if linked_name not in skills:
                     raise ValueError(
                         f"Skill {skill.name!r} links to missing skill "
                         f"{linked_name!r} in {skill.path}"
                     )
 
-        self._entry_skills: list[str] = []
+        missing = [name for name in self._entry_skills if name not in skills]
+        if missing:
+            raise ValueError(
+                "Cannot rebuild the skill index; entry skill(s) no longer "
+                f"indexed: {', '.join(missing)}"
+            )
+
+        self._skills = skills
 
     @property
     def entry_skills(self) -> list[str]:
