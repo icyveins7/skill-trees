@@ -12,6 +12,154 @@ LinkMode = Literal["directed", "undirected"]
 SkillSummary = dict[str, str | list[str]]
 
 
+def _read_skill_text(path: Path) -> str:
+    """Read a skill file as text.
+
+    Parameters
+    ----------
+    path : Path
+        SKILL.md path.
+
+    Returns
+    -------
+    str
+        The file's full text.
+
+    Raises
+    ------
+    ValueError
+        If the file cannot be read as UTF-8.
+    """
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"Could not read skill file {path}: {exc}") from exc
+
+
+def _split_frontmatter(text: str, path: Path) -> tuple[str, str]:
+    """Split a skill file into frontmatter YAML and body text.
+
+    Parameters
+    ----------
+    text : str
+        Full skill file text.
+    path : Path
+        Skill file path, included in error messages.
+
+    Returns
+    -------
+    tuple[str, str]
+        Frontmatter YAML without the fences, and the body that follows the
+        closing fence.
+
+    Raises
+    ------
+    ValueError
+        If the opening or closing frontmatter fence is missing.
+    """
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].strip() != "---":
+        raise ValueError(f"Missing YAML frontmatter in {path}")
+
+    frontmatter_lines: list[str] = []
+    for index, line in enumerate(lines[1:], start=1):
+        if _is_closing_fence(line):
+            return "".join(frontmatter_lines), "".join(lines[index + 1 :])
+        frontmatter_lines.append(line)
+    raise ValueError(f"Unclosed YAML frontmatter in {path}")
+
+
+def _is_closing_fence(line: str) -> bool:
+    """Return whether a line closes YAML frontmatter.
+
+    Parameters
+    ----------
+    line : str
+        One line from the skill file, including its line ending.
+
+    Returns
+    -------
+    bool
+        True when the line is a closing frontmatter fence.
+    """
+    return line.strip() == "---"
+
+
+def _parse_frontmatter_yaml(frontmatter: str, path: Path) -> dict[str, Any]:
+    """Parse frontmatter YAML into a mapping.
+
+    Parameters
+    ----------
+    frontmatter : str
+        YAML text between the frontmatter fences.
+    path : Path
+        Skill file path, included in error messages.
+
+    Returns
+    -------
+    dict[str, Any]
+        Parsed frontmatter mapping.
+
+    Raises
+    ------
+    ValueError
+        If the YAML is invalid or is not a mapping.
+    """
+    try:
+        metadata = yaml.safe_load(frontmatter)
+    except yaml.YAMLError as exc:
+        raise ValueError(f"Invalid YAML frontmatter in {path}: {exc}") from exc
+    if not isinstance(metadata, dict):
+        raise ValueError(f"YAML frontmatter must be a mapping in {path}")
+    return metadata
+
+
+def _validated_frontmatter(
+    metadata: dict[str, Any],
+    path: Path,
+) -> tuple[str, str, tuple[str, ...]]:
+    """Validate required skill frontmatter fields.
+
+    Parameters
+    ----------
+    metadata : dict[str, Any]
+        Parsed YAML frontmatter.
+    path : Path
+        Skill file path, included in error messages.
+
+    Returns
+    -------
+    tuple[str, str, tuple[str, ...]]
+        Skill name, description, and declared links.
+
+    Raises
+    ------
+    ValueError
+        If name, description, or links are invalid.
+    """
+    name = metadata.get("name")
+    description = metadata.get("description")
+    links = metadata.get("links", [])
+
+    if not isinstance(name, str) or not name.strip() or name != name.strip():
+        raise ValueError(f"Skill name must be a non-empty string in {path}")
+    if (
+        not isinstance(description, str)
+        or not description.strip()
+        or description != description.strip()
+    ):
+        raise ValueError(f"Skill description must be a non-empty string in {path}")
+    if not isinstance(links, list) or any(
+        not isinstance(link, str) or not link.strip() or link != link.strip()
+        for link in links
+    ):
+        raise ValueError(f"Skill links must be a list of non-empty names in {path}")
+    if len(set(links)) != len(links):
+        raise ValueError(f"Skill links contain duplicates in {path}")
+
+    return name, description, tuple(links)
+
+
 class Skill:
     """Load and expose one SKILL.md file."""
 
@@ -29,35 +177,12 @@ class Skill:
             If the file or its frontmatter is invalid.
         """
         self._path = Path(path)
-        metadata, self._body_offset = self._load_frontmatter()
-
-        name = metadata.get("name")
-        description = metadata.get("description")
-        links = metadata.get("links", [])
-
-        if not isinstance(name, str) or not name.strip() or name != name.strip():
-            raise ValueError(f"Skill name must be a non-empty string in {self.path}")
-        if (
-            not isinstance(description, str)
-            or not description.strip()
-            or description != description.strip()
-        ):
-            raise ValueError(
-                f"Skill description must be a non-empty string in {self.path}"
-            )
-        if not isinstance(links, list) or any(
-            not isinstance(link, str) or not link.strip() or link != link.strip()
-            for link in links
-        ):
-            raise ValueError(
-                f"Skill links must be a list of non-empty names in {self.path}"
-            )
-        if len(set(links)) != len(links):
-            raise ValueError(f"Skill links contain duplicates in {self.path}")
-
+        metadata, _body = self._read_document()
+        name, description, links = _validated_frontmatter(metadata, self.path)
         self._name = name
         self._description = description
-        self._links = tuple(links)
+        self._links = links
+        self._remember_file_stat()
 
     @property
     def name(self) -> str:
@@ -79,8 +204,35 @@ class Skill:
         """Return the source SKILL.md path."""
         return self._path
 
+    @property
+    def indexed_size(self) -> int:
+        """Return the file size in bytes recorded when this skill was indexed.
+
+        Returns
+        -------
+        int
+            Size of the SKILL.md file at index time.
+        """
+        return self._indexed_size
+
+    @property
+    def indexed_mtime_ns(self) -> int:
+        """Return the file mtime recorded when this skill was indexed.
+
+        Returns
+        -------
+        int
+            ``stat`` mtime in nanoseconds at index time.
+        """
+        return self._indexed_mtime_ns
+
     def contents(self) -> str:
-        """Read the skill body from its source file.
+        """Re-read the skill body from its source file.
+
+        The file is read and split again on every call, so a longer or shorter
+        frontmatter cannot leak into the body. Name, description, and links
+        stay as they were at index time. If the file's name or links no longer
+        match that snapshot, the index is stale and must be rebuilt.
 
         Returns
         -------
@@ -90,59 +242,53 @@ class Skill:
         Raises
         ------
         ValueError
-            If the skill body cannot be read as UTF-8.
+            If the skill file cannot be read, its frontmatter is invalid, or
+            its name or links differ from the indexed snapshot.
         """
-        try:
-            with self.path.open("rb") as stream:
-                stream.seek(self._body_offset)
-                return stream.read().decode("utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
+        metadata, body = self._read_document()
+        name, _description, links = _validated_frontmatter(metadata, self.path)
+        if name != self._name or links != self._links:
             raise ValueError(
-                f"Could not read skill body from {self.path}: {exc}"
-            ) from exc
+                "Skill index is stale and must be rebuilt "
+                f"for {self.path}: name or links changed since indexing "
+                f"(indexed name {self._name!r}, links {list(self._links)!r}; "
+                f"file now has name {name!r}, links {list(links)!r}). "
+                "Call SkillIndex.reload() to rebuild the snapshot."
+            )
+        return body
 
-    def _load_frontmatter(self) -> tuple[dict[str, Any], int]:
-        """Read and parse the YAML frontmatter without loading the body.
+    def _read_document(self) -> tuple[dict[str, Any], str]:
+        """Read the skill file and split it into metadata and body.
 
         Returns
         -------
-        tuple[dict[str, Any], int]
-            Parsed metadata and the byte offset where the body begins.
+        tuple[dict[str, Any], str]
+            Parsed frontmatter and the skill body.
 
         Raises
         ------
         ValueError
-            If the file has invalid or unreadable frontmatter.
+            If the file or its frontmatter cannot be read.
+        """
+        text = _read_skill_text(self.path)
+        frontmatter, body = _split_frontmatter(text, self.path)
+        metadata = _parse_frontmatter_yaml(frontmatter, self.path)
+        return metadata, body
+
+    def _remember_file_stat(self) -> None:
+        """Record the skill file's size and mtime for this snapshot.
+
+        Raises
+        ------
+        ValueError
+            If the file cannot be stat'ed.
         """
         try:
-            with self.path.open("rb") as stream:
-                opening_line = stream.readline()
-                if opening_line.strip() != b"---":
-                    raise ValueError(f"Missing YAML frontmatter in {self.path}")
-
-                frontmatter_lines: list[bytes] = []
-                while True:
-                    line = stream.readline()
-                    if not line:
-                        raise ValueError(f"Unclosed YAML frontmatter in {self.path}")
-                    if line.strip() == b"---":
-                        body_offset = stream.tell()
-                        break
-                    frontmatter_lines.append(line)
+            stat_result = self.path.stat()
         except OSError as exc:
             raise ValueError(f"Could not read skill file {self.path}: {exc}") from exc
-
-        try:
-            frontmatter = b"".join(frontmatter_lines).decode("utf-8")
-            metadata = yaml.safe_load(frontmatter)
-        except (UnicodeDecodeError, yaml.YAMLError) as exc:
-            raise ValueError(
-                f"Invalid YAML frontmatter in {self.path}: {exc}"
-            ) from exc
-        if not isinstance(metadata, dict):
-            raise ValueError(f"YAML frontmatter must be a mapping in {self.path}")
-
-        return metadata, body_offset
+        self._indexed_size = stat_result.st_size
+        self._indexed_mtime_ns = stat_result.st_mtime_ns
 
     def summary(self) -> SkillSummary:
         """Return the discovery metadata for this skill.
@@ -160,7 +306,11 @@ class Skill:
 
 
 class SkillIndex:
-    """Index skills and their directed links from a directory tree."""
+    """Index skills and their directed links from a directory tree.
+
+    The link graph, names, and descriptions are a snapshot. Skill bodies are
+    re-read from disk. Call ``reload`` after names or links change.
+    """
 
     def __init__(
         self,
@@ -191,32 +341,75 @@ class SkillIndex:
             raise ValueError(f"Unsupported link mode: {link_mode!r}")
 
         self.skills_dir = Path(skills_dir)
+        self._entry_skills: list[str] = []
+        self._skills: dict[str, Skill] = {}
+        self.reload()
+
+    def reload(self) -> None:
+        """Rebuild the skill snapshot from SKILL.md files on disk.
+
+        Entry skills are kept when every selected name is still indexed. If
+        rebuilding fails, the previous snapshot is left unchanged.
+
+        Raises
+        ------
+        FileNotFoundError
+            If the skills directory does not exist.
+        ValueError
+            If a skill file or link is invalid, or a selected entry skill is
+            no longer indexed.
+        """
+        skills = self._load_skills()
+        missing = [name for name in self._entry_skills if name not in skills]
+        if missing:
+            raise ValueError(
+                "Cannot rebuild the skill index; entry skill(s) no longer "
+                f"indexed: {', '.join(missing)}"
+            )
+        self._skills = skills
+
+    def _load_skills(self) -> dict[str, Skill]:
+        """Load and validate every SKILL.md file under the skills directory.
+
+        Returns
+        -------
+        dict[str, Skill]
+            Skills keyed by name, in discovery order.
+
+        Raises
+        ------
+        FileNotFoundError
+            If the skills directory does not exist.
+        ValueError
+            If a skill file or link is invalid.
+        """
         if not self.skills_dir.is_dir():
-            raise FileNotFoundError(f"Skills directory does not exist: {self.skills_dir}")
+            raise FileNotFoundError(
+                f"Skills directory does not exist: {self.skills_dir}"
+            )
 
         skill_files = sorted(self.skills_dir.rglob("SKILL.md"))
         if not skill_files:
             raise ValueError(f"No SKILL.md files found under: {self.skills_dir}")
 
-        self._skills: dict[str, Skill] = {}
+        skills: dict[str, Skill] = {}
         for skill_file in skill_files:
             skill = Skill(skill_file)
-            if skill.name in self._skills:
+            if skill.name in skills:
                 raise ValueError(
                     f"Duplicate skill name {skill.name!r} in "
-                    f"{self._skills[skill.name].path} and {skill_file}"
+                    f"{skills[skill.name].path} and {skill_file}"
                 )
-            self._skills[skill.name] = skill
+            skills[skill.name] = skill
 
-        for skill in self._skills.values():
+        for skill in skills.values():
             for linked_name in skill.links:
-                if linked_name not in self._skills:
+                if linked_name not in skills:
                     raise ValueError(
                         f"Skill {skill.name!r} links to missing skill "
                         f"{linked_name!r} in {skill.path}"
                     )
-
-        self._entry_skills: list[str] = []
+        return skills
 
     @property
     def entry_skills(self) -> list[str]:
@@ -328,9 +521,7 @@ class SkillIndex:
         ):
             raise TypeError("Search query must be a string or a list of strings")
 
-        term_groups = [
-            item.casefold().split() for item in queries if item.strip()
-        ]
+        term_groups = [item.casefold().split() for item in queries if item.strip()]
         if not term_groups:
             return []
 

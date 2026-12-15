@@ -29,9 +29,12 @@ Read the task, gather the relevant evidence, and choose a next step.
 
 `SkillIndex` reads the frontmatter of every `SKILL.md` below the configured
 directory and builds the link index. It reads a skill body only when
-`read_skill` is called. Skill names must be unique, and every link must refer to
-an indexed skill. Invalid or missing links fail indexing. The index is a
-startup snapshot; rebuild it after changing skill files.
+`read_skill` is called, and each read loads the file again and splits the
+frontmatter from the body. Skill names must be unique, and every link must refer to
+an indexed skill. Invalid or missing links fail indexing. Names, descriptions,
+and links are a snapshot taken at startup. If a skill's name or links change
+on disk, reading it fails because the index is stale. Rebuild that snapshot
+with `index.reload()`.
 
 ```python
 from skilltrees import SkillIndex, SkillTreeServer

@@ -241,6 +241,154 @@ class SkillIndexTests(unittest.TestCase):
         self.assertIn("custom_tool", tool_names)
         self.assertIn("read_skill", tool_names)
 
+    def test_body_reread_survives_frontmatter_growing_and_shrinking(self) -> None:
+        """Return the current body when frontmatter length changes after indexing."""
+        self.write_skill("a", "alpha", "Short", "Alpha body")
+        index = SkillIndex(self.skills_dir)
+        server = SkillTreeServer(index)
+        path = self.skills_dir / "a" / "SKILL.md"
+        indexed_size = index.get("alpha").indexed_size
+
+        longer_description = "A much longer description that shifts the body"
+        path.write_text(
+            "---\n"
+            "name: alpha\n"
+            f"description: {longer_description}\n"
+            "links: []\n"
+            "---\n"
+            "Updated body\n",
+            encoding="utf-8",
+        )
+        self.assertGreater(path.stat().st_size, indexed_size)
+
+        response = server.read_skill("alpha")
+        self.assertTrue(response.startswith("Updated body"))
+        self.assertNotIn("---", response)
+        self.assertNotIn("name:", response)
+        self.assertNotIn(longer_description, response)
+        self.assertEqual(index.get("alpha").description, "Short")
+        self.assertEqual(index.get("alpha").contents(), "Updated body\n")
+
+        path.write_text(
+            "---\n"
+            "name: alpha\n"
+            "description: Tiny\n"
+            "links: []\n"
+            "---\n"
+            "Shrunk body",
+            encoding="utf-8",
+        )
+        self.assertEqual(index.get("alpha").contents(), "Shrunk body")
+        self.assertEqual(index.get("alpha").description, "Short")
+
+    def test_changed_name_or_links_mark_the_index_stale(self) -> None:
+        """Reject reads when the on-disk name or links differ from the snapshot."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body", ("beta",))
+        self.write_skill("b", "beta", "Beta skill", "Beta body")
+        self.write_skill("c", "gamma", "Gamma skill", "Gamma body")
+        index = SkillIndex(self.skills_dir)
+        server = SkillTreeServer(index)
+        path = self.skills_dir / "a" / "SKILL.md"
+        original = path.read_text(encoding="utf-8")
+
+        path.write_text(original.replace("name: alpha", "name: omega"), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "index is stale"):
+            server.read_skill("alpha")
+        self.assertEqual(index.get("alpha").name, "alpha")
+
+        path.write_text(original.replace("  - beta", "  - gamma"), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "rebuild"):
+            index.get("alpha").contents()
+        self.assertEqual(index.get("alpha").links, ("beta",))
+
+        index.reload()
+        self.assertEqual(index.get("alpha").links, ("gamma",))
+        self.assertIn("Alpha body", server.read_skill("alpha"))
+        self.assertIn("name: gamma", server.read_skill("alpha"))
+
+    def test_reload_preserves_entry_skills_and_refreshes_metadata(self) -> None:
+        """Rebuild descriptions and file stats while keeping valid entry skills."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body", ("beta",))
+        self.write_skill("b", "beta", "Beta skill", "Beta body")
+        index = SkillIndex(self.skills_dir)
+        index.entry_skills = ["alpha"]
+        path = self.skills_dir / "a" / "SKILL.md"
+        path.write_text(
+            "---\n"
+            "name: alpha\n"
+            "description: Alpha revised\n"
+            "links:\n"
+            "  - beta\n"
+            "---\n"
+            "Revised body\n",
+            encoding="utf-8",
+        )
+
+        self.assertEqual(index.get("alpha").description, "Alpha skill")
+        self.assertEqual(index.get("alpha").contents(), "Revised body\n")
+        index.reload()
+
+        skill = index.get("alpha")
+        stat_result = path.stat()
+        self.assertEqual(index.entry_skills, ["alpha"])
+        self.assertEqual(skill.description, "Alpha revised")
+        self.assertEqual(skill.contents(), "Revised body\n")
+        self.assertEqual(skill.indexed_size, stat_result.st_size)
+        self.assertEqual(skill.indexed_mtime_ns, stat_result.st_mtime_ns)
+
+    def test_failed_reload_keeps_the_previous_snapshot(self) -> None:
+        """Leave the index in place when a rebuild cannot complete."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
+        self.write_skill("b", "beta", "Beta skill", "Beta body")
+        index = SkillIndex(self.skills_dir)
+        index.entry_skills = ["alpha"]
+
+        alpha_path = self.skills_dir / "a" / "SKILL.md"
+        alpha_path.write_text("not a skill file\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Missing YAML frontmatter"):
+            index.reload()
+        self.assertEqual(index.skill_names, ["alpha", "beta"])
+        self.assertEqual(index.entry_skills, ["alpha"])
+        self.assertEqual(index.get("alpha").description, "Alpha skill")
+
+        alpha_path.write_text(
+            "---\n"
+            "name: omega\n"
+            "description: Omega skill\n"
+            "links: []\n"
+            "---\n"
+            "Omega body\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "entry skill"):
+            index.reload()
+        self.assertEqual(index.skill_names, ["alpha", "beta"])
+        self.assertEqual(index.get("alpha").description, "Alpha skill")
+
+    def test_index_records_file_size_and_mtime(self) -> None:
+        """Store each skill file's size and mtime from index time."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
+        index = SkillIndex(self.skills_dir)
+        path = self.skills_dir / "a" / "SKILL.md"
+        stat_result = path.stat()
+        skill = index.get("alpha")
+
+        self.assertEqual(skill.indexed_size, stat_result.st_size)
+        self.assertEqual(skill.indexed_mtime_ns, stat_result.st_mtime_ns)
+
+        path.write_text(
+            "---\n"
+            "name: alpha\n"
+            "description: Alpha skill expanded in place\n"
+            "links: []\n"
+            "---\n"
+            "Alpha body\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(skill.indexed_size, stat_result.st_size)
+        self.assertEqual(skill.indexed_mtime_ns, stat_result.st_mtime_ns)
+        self.assertNotEqual(skill.indexed_size, path.stat().st_size)
+
 
 if __name__ == "__main__":
     unittest.main()
