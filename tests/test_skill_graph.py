@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import tempfile
+import unicodedata
 import unittest
 from pathlib import Path
 
@@ -590,6 +591,143 @@ class SkillIndexTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "duplicate key"):
             SkillIndex(self.skills_dir, allow_extra_keys=True)
+
+    def test_case_and_unicode_lookalike_names_are_duplicates(self) -> None:
+        """Reject names that collide after case folding or NFC normalization."""
+        self.write_skill("a", "Alpha", "First skill", "First body")
+        self.write_skill("b", "alpha", "Second skill", "Second body")
+        with self.assertRaises(ValueError) as case_error:
+            SkillIndex(self.skills_dir)
+        case_message = str(case_error.exception)
+        self.assertIn("Duplicate skill name", case_message)
+        self.assertIn("'Alpha'", case_message)
+        self.assertIn("'alpha'", case_message)
+        self.assertIn("NFC", case_message)
+
+        nfc = "caf\u00e9"
+        nfd = unicodedata.normalize("NFD", nfc)
+        self.assertNotEqual(nfc, nfd)
+        self.write_skill("a", nfc, "First cafe", "First body")
+        self.write_skill("b", nfd, "Second cafe", "Second body")
+        with self.assertRaises(ValueError) as unicode_error:
+            SkillIndex(self.skills_dir)
+        unicode_message = str(unicode_error.exception)
+        self.assertIn("Duplicate skill name", unicode_message)
+        self.assertIn(repr(nfc), unicode_message)
+        self.assertIn(repr(nfd), unicode_message)
+
+    def test_lookalike_names_resolve_to_the_declared_name(self) -> None:
+        """Resolve case and Unicode variants to the skill's declared name."""
+        nfc = "caf\u00e9"
+        nfd = unicodedata.normalize("NFD", nfc)
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body", ("BETA",))
+        self.write_skill("b", "beta", "Beta skill", "Beta body")
+        self.write_skill("c", nfc, "Cafe skill", "Cafe body")
+        index = SkillIndex(self.skills_dir)
+        server = SkillTreeServer(index, expose_entry_skills=True)
+
+        self.assertEqual(index.get("ALPHA").name, "alpha")
+        self.assertEqual(index.get("alpha").links, ("BETA",))
+        self.assertEqual(
+            tuple(skill.name for skill in index.linked_skills("AlPhA")),
+            ("beta",),
+        )
+        response = server.read_skill("ALPHA")
+        self.assertIn("Alpha body", response)
+        self.assertIn("name: beta", response)
+        self.assertNotIn("Beta body", response)
+
+        self.assertEqual(index.get(nfd).name, nfc)
+        self.assertIn("Cafe body", server.read_skill(nfd))
+
+        index.entry_skills = ["ALPHA", nfd]
+        self.assertEqual(index.entry_skills, ["alpha", nfc])
+        self.assertEqual(server.list_entry_skills(), ["alpha", nfc])
+
+        with self.assertRaisesRegex(ValueError, "must be unique"):
+            index.entry_skills = ["alpha", "ALPHA"]
+
+    def test_lookalike_links_are_duplicates(self) -> None:
+        """Reject links that resolve to the same skill under different spellings."""
+        self.write_raw_skill(
+            "a",
+            "---\n"
+            "name: alpha\n"
+            "description: Alpha skill\n"
+            "links:\n"
+            "  - Beta\n"
+            "  - beta\n"
+            "---\n"
+            "Alpha body\n",
+        )
+        self.write_skill("b", "beta", "Beta skill", "Beta body")
+
+        with self.assertRaisesRegex(ValueError, "Skill links contain duplicates"):
+            SkillIndex(self.skills_dir)
+
+    def test_skill_names_are_not_limited_to_a_slug_character_set(self) -> None:
+        """Index declared names that contain spaces, punctuation, or accents."""
+        self.write_raw_skill(
+            "a",
+            "---\n"
+            'name: "Hello, World!"\n'
+            "description: Greeting skill\n"
+            "links: []\n"
+            "---\n"
+            "Hello body\n",
+        )
+        self.write_raw_skill(
+            "b",
+            "---\n"
+            'name: "skill.name/v2"\n'
+            "description: Versioned skill\n"
+            "links: []\n"
+            "---\n"
+            "Version body\n",
+        )
+        nfc = "caf\u00e9"
+        self.write_skill("c", nfc, "Cafe skill", "Cafe body")
+
+        index = SkillIndex(self.skills_dir)
+
+        self.assertEqual(index.get("hello, world!").name, "Hello, World!")
+        self.assertEqual(index.get("hello, world!").contents(), "Hello body\n")
+        self.assertEqual(index.get("SKILL.NAME/V2").name, "skill.name/v2")
+        self.assertEqual(index.get(unicodedata.normalize("NFD", nfc)).name, nfc)
+
+    def test_case_only_rename_is_stale_until_reload(self) -> None:
+        """Treat a case-only rename as a snapshot change, then keep the new name."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
+        index = SkillIndex(self.skills_dir)
+        index.entry_skills = ["alpha"]
+        path = self.skills_dir / "a" / "SKILL.md"
+        path.write_text(
+            path.read_text(encoding="utf-8").replace("name: alpha", "name: Alpha"),
+            encoding="utf-8",
+        )
+
+        with self.assertRaisesRegex(ValueError, "index is stale"):
+            index.get("alpha").contents()
+
+        index.reload()
+        self.assertEqual(index.get("ALPHA").name, "Alpha")
+        self.assertEqual(index.entry_skills, ["Alpha"])
+        self.assertEqual(index.get("Alpha").contents(), "Alpha body")
+
+    def test_lookalike_read_uses_the_declared_entry_name(self) -> None:
+        """Suggest another entry skill only when a different declared name exists."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
+        self.write_skill("b", "beta", "Beta skill", "Beta body")
+        index = SkillIndex(self.skills_dir)
+        index.entry_skills = ["alpha"]
+        alone = SkillTreeServer(index, expose_entry_skills=True).read_skill("ALPHA")
+        self.assertNotIn("choose another configured entry skill", alone)
+
+        index.entry_skills = ["alpha", "beta"]
+        with_another = SkillTreeServer(index, expose_entry_skills=True).read_skill(
+            "ALPHA"
+        )
+        self.assertIn("choose another configured entry skill", with_another)
 
 
 if __name__ == "__main__":

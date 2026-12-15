@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Hashable, Iterable
 from pathlib import Path
 from typing import Any, Literal
@@ -13,6 +14,23 @@ SkillSummary = dict[str, str | list[str]]
 _ALLOWED_FRONTMATTER_KEYS = frozenset({"name", "description", "links"})
 _CLOSING_FENCE_MARKERS = frozenset({"---", "..."})
 _YAML_MERGE_TAG = "tag:yaml.org,2002:merge"
+
+
+def _canonical_name(name: str) -> str:
+    """Return the look-alike key for a skill name.
+
+    Parameters
+    ----------
+    name : str
+        Skill name as declared or requested.
+
+    Returns
+    -------
+    str
+        NFC-normalized, casefolded key. Names that share this key refer to
+        the same skill.
+    """
+    return unicodedata.normalize("NFC", name).casefold()
 
 
 def _read_skill_text(path: Path) -> str:
@@ -224,7 +242,8 @@ def _validated_frontmatter(
         for link in links
     ):
         raise ValueError(f"Skill links must be a list of non-empty names in {path}")
-    if len(set(links)) != len(links):
+    link_keys = [_canonical_name(link) for link in links]
+    if len(set(link_keys)) != len(link_keys):
         raise ValueError(f"Skill links contain duplicates in {path}")
 
     return name, description, tuple(links)
@@ -432,6 +451,7 @@ class SkillIndex:
         self._allow_extra_keys = allow_extra_keys
         self._entry_skills: list[str] = []
         self._skills: dict[str, Skill] = {}
+        self._by_canonical: dict[str, str] = {}
         self.reload()
 
     def reload(self) -> None:
@@ -448,29 +468,41 @@ class SkillIndex:
             If a skill file or link is invalid, or a selected entry skill is
             no longer indexed.
         """
-        skills = self._load_skills()
-        missing = [name for name in self._entry_skills if name not in skills]
+        skills, by_canonical = self._load_skills()
+        missing: list[str] = []
+        resolved: list[str] = []
+        for name in self._entry_skills:
+            real_name = by_canonical.get(_canonical_name(name))
+            if real_name is None:
+                missing.append(name)
+            else:
+                resolved.append(real_name)
         if missing:
             raise ValueError(
                 "Cannot rebuild the skill index; entry skill(s) no longer "
                 f"indexed: {', '.join(missing)}"
             )
         self._skills = skills
+        self._by_canonical = by_canonical
+        if resolved != self._entry_skills:
+            self._entry_skills = resolved
 
-    def _load_skills(self) -> dict[str, Skill]:
+    def _load_skills(self) -> tuple[dict[str, Skill], dict[str, str]]:
         """Load and validate every SKILL.md file under the skills directory.
 
         Returns
         -------
-        dict[str, Skill]
-            Skills keyed by name, in discovery order.
+        tuple[dict[str, Skill], dict[str, str]]
+            Skills keyed by declared name, and a map from canonical name to
+            that declared name.
 
         Raises
         ------
         FileNotFoundError
             If the skills directory does not exist.
         ValueError
-            If a skill file or link is invalid.
+            If a skill file or link is invalid, or two names collide after
+            Unicode NFC normalization and case folding.
         """
         if not self.skills_dir.is_dir():
             raise FileNotFoundError(
@@ -482,23 +514,28 @@ class SkillIndex:
             raise ValueError(f"No SKILL.md files found under: {self.skills_dir}")
 
         skills: dict[str, Skill] = {}
+        by_canonical: dict[str, str] = {}
         for skill_file in skill_files:
             skill = Skill(skill_file, allow_extra_keys=self._allow_extra_keys)
-            if skill.name in skills:
+            key = _canonical_name(skill.name)
+            if key in by_canonical:
+                other = skills[by_canonical[key]]
                 raise ValueError(
-                    f"Duplicate skill name {skill.name!r} in "
-                    f"{skills[skill.name].path} and {skill_file}"
+                    f"Duplicate skill name {skill.name!r} in {skill_file} "
+                    f"collides with {other.name!r} in {other.path} after "
+                    "Unicode NFC normalization and case folding"
                 )
+            by_canonical[key] = skill.name
             skills[skill.name] = skill
 
         for skill in skills.values():
             for linked_name in skill.links:
-                if linked_name not in skills:
+                if _canonical_name(linked_name) not in by_canonical:
                     raise ValueError(
                         f"Skill {skill.name!r} links to missing skill "
                         f"{linked_name!r} in {skill.path}"
                     )
-        return skills
+        return skills, by_canonical
 
     @property
     def entry_skills(self) -> list[str]:
@@ -542,53 +579,70 @@ class SkillIndex:
         selected = tuple(names)
         if any(not isinstance(name, str) or not name.strip() for name in selected):
             raise ValueError("Entry skill names must be non-empty strings")
-        if len(set(selected)) != len(selected):
+        canonical_keys = [_canonical_name(name) for name in selected]
+        if len(set(canonical_keys)) != len(canonical_keys):
             raise ValueError("Entry skill names must be unique")
 
-        missing = [name for name in selected if name not in self._skills]
+        missing: list[str] = []
+        resolved: list[str] = []
+        for name in selected:
+            real_name = self._by_canonical.get(_canonical_name(name))
+            if real_name is None:
+                missing.append(name)
+            else:
+                resolved.append(real_name)
         if missing:
             raise ValueError(f"Unknown entry skill(s): {', '.join(missing)}")
 
-        self._entry_skills = list(selected)
+        self._entry_skills = resolved
 
     def get(self, name: str) -> Skill:
         """Return a skill by its name.
 
+        Look-alike names resolve to the skill's declared name. Two names look
+        alike when they match after Unicode NFC normalization and case folding.
+
         Parameters
         ----------
         name : str
-            Unique skill name.
+            Skill name, or a look-alike of one.
 
         Returns
         -------
         Skill
-            The matching skill.
+            The matching skill. ``Skill.name`` is the declared name.
 
         Raises
         ------
         ValueError
             If no skill has the requested name.
         """
-        try:
-            return self._skills[name]
-        except KeyError as exc:
-            raise ValueError(f"No skill named {name!r}") from exc
+        if not isinstance(name, str):
+            raise ValueError(f"No skill named {name!r}")
+        real_name = self._by_canonical.get(_canonical_name(name))
+        if real_name is None:
+            raise ValueError(f"No skill named {name!r}")
+        return self._skills[real_name]
 
     def linked_skills(self, name: str) -> tuple[Skill, ...]:
         """Return the skills directly linked from a skill.
 
+        Link text is resolved the same way as ``get``: case and Unicode
+        normalization differences still find the declared skill.
+
         Parameters
         ----------
         name : str
-            Name of the source skill.
+            Name of the source skill, or a look-alike of one.
 
         Returns
         -------
         tuple[Skill, ...]
-            Directly linked skills in declaration order.
+            Directly linked skills in declaration order. Each skill's name is
+            the name declared in its file.
         """
         skill = self.get(name)
-        return tuple(self._skills[linked_name] for linked_name in skill.links)
+        return tuple(self.get(linked_name) for linked_name in skill.links)
 
     def search(self, query: str | list[str]) -> list[str]:
         """Search skill names and descriptions.

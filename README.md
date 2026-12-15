@@ -30,8 +30,10 @@ Read the task, gather the relevant evidence, and choose a next step.
 `SkillIndex` reads the frontmatter of every `SKILL.md` below the configured
 directory and builds the link index. It reads a skill body only when
 `read_skill` is called, and each read loads the file again and splits the
-frontmatter from the body. Skill names must be unique, and every link must refer to
-an indexed skill. Invalid or missing links fail indexing. Names, descriptions,
+frontmatter from the body. Skill names must be unique, including names that
+match after Unicode NFC normalization and case folding. `read_skill` accepts
+any of those forms and resolves them to the skill's declared name. Every link
+must refer to an indexed skill. Invalid or missing links fail indexing. Names, descriptions,
 and links are a snapshot taken at startup. If a skill's name or links change
 on disk, reading it fails because the index is stale. Rebuild that snapshot
 with `index.reload()`.
