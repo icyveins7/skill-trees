@@ -382,6 +382,7 @@ class SkillIndex:
         self._allow_extra_keys = allow_extra_keys
         self._entry_skills: list[str] = []
         self._skills: dict[str, Skill] = {}
+        self._by_lower: dict[str, str] = {}
         self.reload()
 
     def reload(self) -> None:
@@ -398,22 +399,33 @@ class SkillIndex:
             If a skill file or link is invalid, or a selected entry skill is
             no longer indexed.
         """
-        skills = self._load_skills()
-        missing = [name for name in self._entry_skills if name not in skills]
+        skills, by_lower = self._load_skills()
+        missing: list[str] = []
+        resolved: list[str] = []
+        for name in self._entry_skills:
+            real_name = by_lower.get(Skill._canonical_name(name))
+            if real_name is None:
+                missing.append(name)
+            else:
+                resolved.append(real_name)
         if missing:
             raise ValueError(
                 "Cannot rebuild the skill index; entry skill(s) no longer "
                 f"indexed: {', '.join(missing)}"
             )
         self._skills = skills
+        self._by_lower = by_lower
+        if resolved != self._entry_skills:
+            self._entry_skills = resolved
 
-    def _load_skills(self) -> dict[str, Skill]:
+    def _load_skills(self) -> tuple[dict[str, Skill], dict[str, str]]:
         """Load and validate every SKILL.md file under the skills directory.
 
         Returns
         -------
-        dict[str, Skill]
-            Skills keyed by declared name, in discovery order.
+        tuple[dict[str, Skill], dict[str, str]]
+            Skills keyed by declared name, and a map from the lowercase name
+            to that declared name.
 
         Raises
         ------
@@ -448,12 +460,12 @@ class SkillIndex:
 
         for skill in skills.values():
             for linked_name in skill.links:
-                if linked_name not in skills:
+                if Skill._canonical_name(linked_name) not in by_lower:
                     raise ValueError(
                         f"Skill {skill.name!r} links to missing skill "
                         f"{linked_name!r} in {skill.path}"
                     )
-        return skills
+        return skills, by_lower
 
     @property
     def entry_skills(self) -> list[str]:
@@ -497,45 +509,60 @@ class SkillIndex:
         selected = tuple(names)
         if any(not isinstance(name, str) or not name.strip() for name in selected):
             raise ValueError("Entry skill names must be non-empty strings")
-        if len(set(selected)) != len(selected):
+        canonical_keys = [Skill._canonical_name(name) for name in selected]
+        if len(set(canonical_keys)) != len(canonical_keys):
             raise ValueError("Entry skill names must be unique")
 
-        missing = [name for name in selected if name not in self._skills]
+        missing: list[str] = []
+        resolved: list[str] = []
+        for name in selected:
+            real_name = self._by_lower.get(Skill._canonical_name(name))
+            if real_name is None:
+                missing.append(name)
+            else:
+                resolved.append(real_name)
         if missing:
             raise ValueError(f"Unknown entry skill(s): {', '.join(missing)}")
 
-        self._entry_skills = list(selected)
+        self._entry_skills = resolved
 
     def get(self, name: str) -> Skill:
         """Return a skill by its name.
 
+        ASCII letter case is ignored. The returned skill uses the declared name.
+
         Parameters
         ----------
         name : str
-            Unique skill name.
+            Skill name, or the same name in another ASCII case.
 
         Returns
         -------
         Skill
-            The matching skill.
+            The matching skill. ``Skill.name`` is the declared name.
 
         Raises
         ------
         ValueError
             If no skill has the requested name.
         """
-        try:
-            return self._skills[name]
-        except KeyError as exc:
-            raise ValueError(f"No skill named {name!r}") from exc
+        if not isinstance(name, str):
+            raise ValueError(f"No skill named {name!r}")
+        real_name = self._by_lower.get(Skill._canonical_name(name))
+        if real_name is None:
+            raise ValueError(f"No skill named {name!r}")
+        return self._skills[real_name]
 
     def linked_skills(self, name: str) -> tuple[Skill, ...]:
         """Return the skills directly linked from a skill.
 
+        Link text is matched case-insensitively and returned under each
+        target's declared name.
+
         Parameters
         ----------
         name : str
-            Name of the source skill.
+            Name of the source skill, in any ASCII case.
 
         Returns
         -------
@@ -543,7 +570,7 @@ class SkillIndex:
             Directly linked skills in declaration order.
         """
         skill = self.get(name)
-        return tuple(self._skills[linked_name] for linked_name in skill.links)
+        return tuple(self.get(linked_name) for linked_name in skill.links)
 
     def search(self, query: str | list[str]) -> list[str]:
         """Search skill names and descriptions.

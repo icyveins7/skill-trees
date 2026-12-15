@@ -76,7 +76,8 @@ class SkillTreeServer:
             if self._allow_search:
                 suggestions.append("search for another skill")
             if self._expose_entry_skills and any(
-                entry_name != name for entry_name in self.index.entry_skills
+                entry_name != skill.name
+                for entry_name in self.index.entry_skills
             ):
                 suggestions.append("choose another configured entry skill")
             suggestions.append(
