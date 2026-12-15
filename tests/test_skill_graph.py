@@ -241,6 +241,49 @@ class SkillIndexTests(unittest.TestCase):
         self.assertIn("custom_tool", tool_names)
         self.assertIn("read_skill", tool_names)
 
+    def test_body_reread_ignores_frontmatter_length_changes(self) -> None:
+        """Return the current body when frontmatter grows or shrinks."""
+        self.write_skill("a", "alpha", "Short", "Alpha body")
+        index = SkillIndex(self.skills_dir)
+        server = SkillTreeServer(index)
+        path = self.skills_dir / "a" / "SKILL.md"
+
+        path.write_text(
+            "---\n"
+            "name: alpha\n"
+            "description: A much longer description that shifts the body\n"
+            "links: []\n"
+            "---\n"
+            "Updated body\n",
+            encoding="utf-8",
+        )
+        response = server.read_skill("alpha")
+        self.assertTrue(response.startswith("Updated body"))
+        self.assertNotIn("---", response)
+        self.assertNotIn("longer description", response)
+        self.assertEqual(index.get("alpha").contents(), "Updated body\n")
+
+        path.write_text(
+            "---\n"
+            "name: alpha\n"
+            "description: Tiny\n"
+            "links: []\n"
+            "---\n"
+            "Shrunk body",
+            encoding="utf-8",
+        )
+        self.assertEqual(index.get("alpha").contents(), "Shrunk body")
+
+    def test_indexing_does_not_decode_the_body(self) -> None:
+        """Index a skill whose body is not valid UTF-8."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
+        path = self.skills_dir / "a" / "SKILL.md"
+        frontmatter, _body = path.read_bytes().split(b"Alpha body", maxsplit=1)
+        path.write_bytes(frontmatter + b"\xff\xfe")
+        skill = SkillIndex(self.skills_dir).get("alpha")
+        with self.assertRaises(ValueError):
+            skill.contents()
+
 
 if __name__ == "__main__":
     unittest.main()

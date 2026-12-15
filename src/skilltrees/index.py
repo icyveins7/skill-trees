@@ -41,7 +41,6 @@ class Skill:
                     if not line:
                         raise ValueError(f"Unclosed YAML frontmatter in {self.path}")
                     if line.strip() == b"---":
-                        self._body_offset = stream.tell()
                         break
                     frontmatter_lines.append(line)
         except OSError as exc:
@@ -106,7 +105,10 @@ class Skill:
         return self._path
 
     def contents(self) -> str:
-        """Read the skill body from its source file.
+        """Re-read the skill body from its source file.
+
+        Skip lines until the closing frontmatter fence and return the rest.
+        The body is not read while the skill is indexed.
 
         Returns
         -------
@@ -116,12 +118,19 @@ class Skill:
         Raises
         ------
         ValueError
-            If the skill body cannot be read as UTF-8.
+            If the skill file or its frontmatter cannot be read.
         """
         try:
             with self.path.open("rb") as stream:
-                stream.seek(self._body_offset)
-                return stream.read().decode("utf-8")
+                opening_line = stream.readline()
+                if opening_line.strip() != b"---":
+                    raise ValueError(f"Missing YAML frontmatter in {self.path}")
+                while True:
+                    line = stream.readline()
+                    if not line:
+                        raise ValueError(f"Unclosed YAML frontmatter in {self.path}")
+                    if line.strip() == b"---":
+                        return stream.read().decode("utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             raise ValueError(
                 f"Could not read skill body from {self.path}: {exc}"
