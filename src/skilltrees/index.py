@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Hashable, Iterable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -10,6 +10,9 @@ import yaml
 
 LinkMode = Literal["directed", "undirected"]
 SkillSummary = dict[str, str | list[str]]
+_ALLOWED_FRONTMATTER_KEYS = frozenset({"name", "description", "links"})
+_CLOSING_FENCE_MARKERS = frozenset({"---", "..."})
+_YAML_MERGE_TAG = "tag:yaml.org,2002:merge"
 
 
 def _read_skill_text(path: Path) -> str:
@@ -23,7 +26,7 @@ def _read_skill_text(path: Path) -> str:
     Returns
     -------
     str
-        The file's full text.
+        The file's full text. A leading UTF-8 BOM is removed.
 
     Raises
     ------
@@ -31,7 +34,7 @@ def _read_skill_text(path: Path) -> str:
         If the file cannot be read as UTF-8.
     """
     try:
-        return path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as exc:
         raise ValueError(f"Could not read skill file {path}: {exc}") from exc
 
@@ -70,7 +73,7 @@ def _split_frontmatter(text: str, path: Path) -> tuple[str, str]:
 
 
 def _is_closing_fence(line: str) -> bool:
-    """Return whether a line closes YAML frontmatter.
+    """Return whether a line is a YAML document-end marker at column 0.
 
     Parameters
     ----------
@@ -80,9 +83,57 @@ def _is_closing_fence(line: str) -> bool:
     Returns
     -------
     bool
-        True when the line is a closing frontmatter fence.
+        True when the line is ``---`` or ``...`` starting at column 0.
+        Indented markers are ordinary content. Trailing whitespace or a
+        comment may follow the marker.
     """
-    return line.strip() == "---"
+    content = line.splitlines()[0] if line.splitlines() else ""
+    if not content or content[0].isspace():
+        return False
+    token = content.split(maxsplit=1)[0]
+    return token in _CLOSING_FENCE_MARKERS
+
+
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """Safe YAML loader that rejects duplicate mapping keys."""
+
+    def construct_mapping(self, node: yaml.Node, deep: bool = False) -> dict[Any, Any]:
+        """Build a mapping and reject repeated keys.
+
+        Parameters
+        ----------
+        node : yaml.Node
+            YAML node being constructed.
+        deep : bool, default=False
+            Whether to construct nested nodes deeply.
+
+        Returns
+        -------
+        dict[Any, Any]
+            The constructed mapping.
+
+        Raises
+        ------
+        yaml.constructor.ConstructorError
+            If a mapping contains the same key more than once.
+        """
+        if isinstance(node, yaml.MappingNode):
+            seen: set[Any] = set()
+            for key_node, _value_node in node.value:
+                if key_node.tag == _YAML_MERGE_TAG:
+                    continue
+                key = self.construct_object(key_node, deep=deep)
+                if not isinstance(key, Hashable):
+                    continue
+                if key in seen:
+                    raise yaml.constructor.ConstructorError(
+                        "while constructing a mapping",
+                        node.start_mark,
+                        f"found duplicate key {key!r}",
+                        key_node.start_mark,
+                    )
+                seen.add(key)
+        return super().construct_mapping(node, deep)
 
 
 def _parse_frontmatter_yaml(frontmatter: str, path: Path) -> dict[str, Any]:
@@ -106,7 +157,7 @@ def _parse_frontmatter_yaml(frontmatter: str, path: Path) -> dict[str, Any]:
         If the YAML is invalid or is not a mapping.
     """
     try:
-        metadata = yaml.safe_load(frontmatter)
+        metadata = yaml.load(frontmatter, Loader=_UniqueKeyLoader)
     except yaml.YAMLError as exc:
         raise ValueError(f"Invalid YAML frontmatter in {path}: {exc}") from exc
     if not isinstance(metadata, dict):
@@ -117,6 +168,8 @@ def _parse_frontmatter_yaml(frontmatter: str, path: Path) -> dict[str, Any]:
 def _validated_frontmatter(
     metadata: dict[str, Any],
     path: Path,
+    *,
+    allow_extra_keys: bool = False,
 ) -> tuple[str, str, tuple[str, ...]]:
     """Validate required skill frontmatter fields.
 
@@ -126,6 +179,9 @@ def _validated_frontmatter(
         Parsed YAML frontmatter.
     path : Path
         Skill file path, included in error messages.
+    allow_extra_keys : bool, default=False
+        Whether keys other than ``name``, ``description``, and ``links`` are
+        accepted. Extra keys are ignored either way.
 
     Returns
     -------
@@ -135,8 +191,22 @@ def _validated_frontmatter(
     Raises
     ------
     ValueError
-        If name, description, or links are invalid.
+        If name, description, or links are invalid, or an unknown key is
+        present and ``allow_extra_keys`` is false.
     """
+    if not allow_extra_keys:
+        unknown = sorted(
+            (key for key in metadata if key not in _ALLOWED_FRONTMATTER_KEYS),
+            key=str,
+        )
+        if unknown:
+            unknown_text = ", ".join(repr(key) for key in unknown)
+            allowed_text = ", ".join(sorted(_ALLOWED_FRONTMATTER_KEYS))
+            raise ValueError(
+                f"Unknown frontmatter key(s) {unknown_text} in {path}. "
+                f"Allowed keys: {allowed_text}."
+            )
+
     name = metadata.get("name")
     description = metadata.get("description")
     links = metadata.get("links", [])
@@ -163,13 +233,16 @@ def _validated_frontmatter(
 class Skill:
     """Load and expose one SKILL.md file."""
 
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, *, allow_extra_keys: bool = False) -> None:
         """Read and validate a skill's frontmatter.
 
         Parameters
         ----------
         path : str | Path
             Path to the skill's SKILL.md file.
+        allow_extra_keys : bool, default=False
+            Whether frontmatter keys other than ``name``, ``description``,
+            and ``links`` are accepted.
 
         Raises
         ------
@@ -177,8 +250,13 @@ class Skill:
             If the file or its frontmatter is invalid.
         """
         self._path = Path(path)
+        self._allow_extra_keys = allow_extra_keys
         metadata, _body = self._read_document()
-        name, description, links = _validated_frontmatter(metadata, self.path)
+        name, description, links = _validated_frontmatter(
+            metadata,
+            self.path,
+            allow_extra_keys=self._allow_extra_keys,
+        )
         self._name = name
         self._description = description
         self._links = links
@@ -246,7 +324,11 @@ class Skill:
             its name or links differ from the indexed snapshot.
         """
         metadata, body = self._read_document()
-        name, _description, links = _validated_frontmatter(metadata, self.path)
+        name, _description, links = _validated_frontmatter(
+            metadata,
+            self.path,
+            allow_extra_keys=self._allow_extra_keys,
+        )
         if name != self._name or links != self._links:
             raise ValueError(
                 "Skill index is stale and must be rebuilt "
@@ -316,6 +398,8 @@ class SkillIndex:
         self,
         skills_dir: str | Path,
         link_mode: LinkMode = "directed",
+        *,
+        allow_extra_keys: bool = False,
     ) -> None:
         """Build an index from all SKILL.md files beneath a directory.
 
@@ -325,6 +409,10 @@ class SkillIndex:
             Root directory containing skill folders.
         link_mode : LinkMode, default="directed"
             Direction semantics for links. Undirected links are not implemented.
+        allow_extra_keys : bool, default=False
+            Whether frontmatter keys other than ``name``, ``description``,
+            and ``links`` are accepted. Unknown keys are rejected by default
+            so typos such as ``link`` are not ignored.
 
         Raises
         ------
@@ -341,6 +429,7 @@ class SkillIndex:
             raise ValueError(f"Unsupported link mode: {link_mode!r}")
 
         self.skills_dir = Path(skills_dir)
+        self._allow_extra_keys = allow_extra_keys
         self._entry_skills: list[str] = []
         self._skills: dict[str, Skill] = {}
         self.reload()
@@ -394,7 +483,7 @@ class SkillIndex:
 
         skills: dict[str, Skill] = {}
         for skill_file in skill_files:
-            skill = Skill(skill_file)
+            skill = Skill(skill_file, allow_extra_keys=self._allow_extra_keys)
             if skill.name in skills:
                 raise ValueError(
                     f"Duplicate skill name {skill.name!r} in "

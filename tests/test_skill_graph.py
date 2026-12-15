@@ -59,6 +59,27 @@ class SkillIndexTests(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def write_raw_skill(self, folder: str, text: str) -> Path:
+        """Write a SKILL.md file exactly as given.
+
+        Parameters
+        ----------
+        folder : str
+            Folder for the skill.
+        text : str
+            Full file text.
+
+        Returns
+        -------
+        Path
+            Path of the written SKILL.md file.
+        """
+        skill_dir = self.skills_dir / folder
+        skill_dir.mkdir(parents=True, exist_ok=True)
+        path = skill_dir / "SKILL.md"
+        path.write_text(text, encoding="utf-8")
+        return path
+
     def test_entry_skills_are_explicit_and_may_be_middle_nodes(self) -> None:
         """Allow users to choose entry skills independent of graph topology."""
         self.write_skill("a", "alpha", "Alpha root", "Alpha body", ("beta",))
@@ -388,6 +409,187 @@ class SkillIndexTests(unittest.TestCase):
         self.assertEqual(skill.indexed_size, stat_result.st_size)
         self.assertEqual(skill.indexed_mtime_ns, stat_result.st_mtime_ns)
         self.assertNotEqual(skill.indexed_size, path.stat().st_size)
+
+    def test_utf8_bom_is_stripped_from_frontmatter(self) -> None:
+        """Accept a leading UTF-8 BOM instead of reporting missing frontmatter."""
+        path = self.write_raw_skill(
+            "a",
+            "---\n"
+            "name: alpha\n"
+            "description: Alpha skill\n"
+            "links: []\n"
+            "---\n"
+            "Alpha body\n",
+        )
+        path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+
+        skill = SkillIndex(self.skills_dir).get("alpha")
+
+        self.assertEqual(skill.name, "alpha")
+        self.assertEqual(skill.description, "Alpha skill")
+        self.assertEqual(skill.contents(), "Alpha body\n")
+        self.assertNotIn("\ufeff", skill.contents())
+
+    def test_indented_fence_stays_inside_a_block_scalar(self) -> None:
+        """Keep indented --- and ... lines inside a YAML block scalar."""
+        self.write_raw_skill(
+            "a",
+            "---\n"
+            "name: alpha\n"
+            "description: |-\n"
+            "  keep going\n"
+            "  ---\n"
+            "  still description\n"
+            "  ...\n"
+            "links: []\n"
+            "---\n"
+            "Body text\n",
+        )
+
+        skill = SkillIndex(self.skills_dir).get("alpha")
+
+        self.assertEqual(
+            skill.description,
+            "keep going\n---\nstill description\n...",
+        )
+        self.assertEqual(skill.contents(), "Body text\n")
+        self.assertNotIn("still description", skill.contents())
+
+    def test_column_zero_end_marker_closes_frontmatter(self) -> None:
+        """Close frontmatter on --- or ... only when it starts at column 0."""
+        self.write_raw_skill(
+            "a",
+            "---\n"
+            "name: alpha\n"
+            "description: Alpha skill\n"
+            "links: []\n"
+            "...\n"
+            "Alpha body\n",
+        )
+        self.write_raw_skill(
+            "b",
+            "---\n"
+            "name: beta\n"
+            "description: Beta skill\n"
+            "links: []\n"
+            "--- # end\n"
+            "Beta body\n",
+        )
+
+        index = SkillIndex(self.skills_dir)
+
+        self.assertEqual(index.get("alpha").contents(), "Alpha body\n")
+        self.assertEqual(index.get("alpha").description, "Alpha skill")
+        self.assertEqual(index.get("beta").contents(), "Beta body\n")
+        self.assertNotIn("# end", index.get("beta").contents())
+
+    def test_unknown_frontmatter_keys_are_rejected(self) -> None:
+        """Reject frontmatter keys other than name, description, and links."""
+        path = self.write_raw_skill(
+            "a",
+            "---\n"
+            "name: alpha\n"
+            "description: Alpha skill\n"
+            "link: beta\n"
+            "owner: docs\n"
+            "---\n"
+            "Alpha body\n",
+        )
+
+        with self.assertRaises(ValueError) as caught:
+            SkillIndex(self.skills_dir)
+
+        message = str(caught.exception)
+        self.assertIn(str(path), message)
+        self.assertIn("'link'", message)
+        self.assertIn("'owner'", message)
+        self.assertIn("Allowed keys: description, links, name.", message)
+
+    def test_allow_extra_keys_permits_unknown_frontmatter(self) -> None:
+        """Index extra frontmatter keys only when the index opts in."""
+        alpha_path = self.write_raw_skill(
+            "a",
+            "---\n"
+            "name: alpha\n"
+            "description: Alpha skill\n"
+            "link: beta\n"
+            "links:\n"
+            "  - beta\n"
+            "---\n"
+            "Alpha body\n",
+        )
+        self.write_raw_skill(
+            "b",
+            "---\n"
+            "name: beta\n"
+            "description: Beta skill\n"
+            "owner: docs\n"
+            "links: []\n"
+            "---\n"
+            "Beta body\n",
+        )
+
+        with self.assertRaisesRegex(ValueError, "Unknown frontmatter key"):
+            SkillIndex(self.skills_dir)
+
+        index = SkillIndex(self.skills_dir, allow_extra_keys=True)
+        self.assertEqual(index.get("alpha").links, ("beta",))
+        self.assertEqual(index.get("alpha").contents(), "Alpha body\n")
+        self.assertEqual(index.linked_skills("alpha")[0].name, "beta")
+
+        alpha_path.write_text(
+            "---\n"
+            "name: alpha\n"
+            "description: Alpha skill\n"
+            "link: beta\n"
+            "links:\n"
+            "  - beta\n"
+            "---\n"
+            "Revised body\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(index.get("alpha").contents(), "Revised body\n")
+        index.reload()
+        self.assertEqual(index.get("alpha").contents(), "Revised body\n")
+
+    def test_duplicate_yaml_keys_are_rejected(self) -> None:
+        """Reject repeated YAML keys instead of keeping the last value."""
+        path = self.write_raw_skill(
+            "a",
+            "---\n"
+            "name: alpha\n"
+            "description: First description\n"
+            "name: beta\n"
+            "links: []\n"
+            "---\n"
+            "Body\n",
+        )
+
+        with self.assertRaises(ValueError) as caught:
+            SkillIndex(self.skills_dir)
+
+        message = str(caught.exception)
+        self.assertIn(str(path), message)
+        self.assertIn("duplicate key", message)
+        self.assertIn("'name'", message)
+
+    def test_duplicate_nested_yaml_keys_are_rejected(self) -> None:
+        """Reject duplicate keys nested under another frontmatter mapping."""
+        self.write_raw_skill(
+            "a",
+            "---\n"
+            "name: alpha\n"
+            "description: Alpha skill\n"
+            "links: []\n"
+            "extra:\n"
+            "  a: 1\n"
+            "  a: 2\n"
+            "---\n"
+            "Body\n",
+        )
+
+        with self.assertRaisesRegex(ValueError, "duplicate key"):
+            SkillIndex(self.skills_dir, allow_extra_keys=True)
 
 
 if __name__ == "__main__":
