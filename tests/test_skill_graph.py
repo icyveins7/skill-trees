@@ -59,6 +59,27 @@ class SkillIndexTests(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def write_raw_skill(self, folder: str, text: str) -> Path:
+        """Write a SKILL.md file exactly as given.
+
+        Parameters
+        ----------
+        folder : str
+            Folder for the skill.
+        text : str
+            Full file text.
+
+        Returns
+        -------
+        Path
+            Path of the written SKILL.md file.
+        """
+        skill_dir = self.skills_dir / folder
+        skill_dir.mkdir(parents=True, exist_ok=True)
+        path = skill_dir / "SKILL.md"
+        path.write_text(text, encoding="utf-8")
+        return path
+
     def test_entry_skills_are_explicit_and_may_be_middle_nodes(self) -> None:
         """Allow users to choose entry skills independent of graph topology."""
         self.write_skill("a", "alpha", "Alpha root", "Alpha body", ("beta",))
@@ -363,6 +384,52 @@ class SkillIndexTests(unittest.TestCase):
             index.reload()
         self.assertEqual(index.skill_names, ["alpha", "beta"])
         self.assertEqual(index.entry_skills, ["alpha"])
+
+    def test_utf8_bom_is_stripped_from_frontmatter(self) -> None:
+        """Accept a leading UTF-8 BOM instead of reporting missing frontmatter."""
+        path = self.write_raw_skill(
+            "a",
+            "---\nname: alpha\ndescription: Alpha skill\nlinks: []\n---\nAlpha body\n",
+        )
+        path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+        skill = SkillIndex(self.skills_dir).get("alpha")
+        self.assertEqual(skill.name, "alpha")
+        self.assertEqual(skill.contents(), "Alpha body\n")
+        self.assertNotIn("\ufeff", skill.contents())
+
+    def test_indented_fence_stays_inside_a_block_scalar(self) -> None:
+        """Keep indented --- and ... lines inside a YAML block scalar."""
+        self.write_raw_skill(
+            "a",
+            "---\n"
+            "name: alpha\n"
+            "description: |-\n"
+            "  keep going\n"
+            "  ---\n"
+            "  still description\n"
+            "  ...\n"
+            "links: []\n"
+            "---\n"
+            "Body text\n",
+        )
+        skill = SkillIndex(self.skills_dir).get("alpha")
+        self.assertEqual(skill.description, "keep going\n---\nstill description\n...")
+        self.assertEqual(skill.contents(), "Body text\n")
+
+    def test_column_zero_end_marker_closes_frontmatter(self) -> None:
+        """Close frontmatter on --- or ... only when it starts at column 0."""
+        self.write_raw_skill(
+            "a",
+            "---\nname: alpha\ndescription: Alpha skill\nlinks: []\n...\nAlpha body\n",
+        )
+        self.write_raw_skill(
+            "b",
+            "---\nname: beta\ndescription: Beta skill\nlinks: []\n--- # end\nBeta body\n",
+        )
+        index = SkillIndex(self.skills_dir)
+        self.assertEqual(index.get("alpha").contents(), "Alpha body\n")
+        self.assertEqual(index.get("beta").contents(), "Beta body\n")
+        self.assertNotIn("# end", index.get("beta").contents())
 
 
 if __name__ == "__main__":

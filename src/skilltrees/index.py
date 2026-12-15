@@ -32,7 +32,7 @@ class Skill:
         try:
             with self.path.open("rb") as stream:
                 opening_line = stream.readline()
-                if opening_line.strip() != b"---":
+                if not self._is_opening_fence(opening_line):
                     raise ValueError(f"Missing YAML frontmatter in {self.path}")
 
                 frontmatter_lines: list[bytes] = []
@@ -40,7 +40,7 @@ class Skill:
                     line = stream.readline()
                     if not line:
                         raise ValueError(f"Unclosed YAML frontmatter in {self.path}")
-                    if line.strip() == b"---":
+                    if self._is_closing_fence(line):
                         break
                     frontmatter_lines.append(line)
         except OSError as exc:
@@ -70,6 +70,46 @@ class Skill:
         """Return the source SKILL.md path."""
         return self._path
 
+    @staticmethod
+    def _is_opening_fence(line: bytes) -> bool:
+        """Return whether a line opens YAML frontmatter.
+
+        Parameters
+        ----------
+        line : bytes
+            One line from the skill file, including its line ending.
+
+        Returns
+        -------
+        bool
+            True when the line is ``---``. A leading UTF-8 BOM is ignored.
+        """
+        if line.startswith(b"\xef\xbb\xbf"):
+            line = line[3:]
+        return line.strip() == b"---"
+
+    @staticmethod
+    def _is_closing_fence(line: bytes) -> bool:
+        """Return whether a line closes YAML frontmatter at column 0.
+
+        Parameters
+        ----------
+        line : bytes
+            One line from the skill file, including its line ending.
+
+        Returns
+        -------
+        bool
+            True for ``---`` or ``...`` at column 0. An indented marker is
+            content. Trailing whitespace or a comment may follow the marker.
+        """
+        if not line or line[:1] in b" \t":
+            return False
+        parts = line.split(maxsplit=1)
+        if not parts:
+            return False
+        return parts[0] in {b"---", b"..."}
+
     def contents(self) -> str:
         """Re-read the skill body from its source file.
 
@@ -91,14 +131,14 @@ class Skill:
         try:
             with self.path.open("rb") as stream:
                 opening_line = stream.readline()
-                if opening_line.strip() != b"---":
+                if not self._is_opening_fence(opening_line):
                     raise ValueError(f"Missing YAML frontmatter in {self.path}")
                 frontmatter_lines: list[bytes] = []
                 while True:
                     line = stream.readline()
                     if not line:
                         raise ValueError(f"Unclosed YAML frontmatter in {self.path}")
-                    if line.strip() == b"---":
+                    if self._is_closing_fence(line):
                         body = stream.read().decode("utf-8")
                         break
                     frontmatter_lines.append(line)
