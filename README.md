@@ -4,7 +4,77 @@
 
 # Usage and how it works
 
-> Work in progress...
+Skills live in individual folders as `SKILL.md` files. Each file uses the usual
+`name` and `description` frontmatter, with an optional `links` list containing
+the names of skills that can be read next:
+
+```text
+skills/
+  investigate/
+    SKILL.md
+  inspect-logs/
+    SKILL.md
+```
+
+```yaml
+---
+name: investigate
+description: Start an investigation and identify the next useful checks.
+links:
+  - inspect-logs
+---
+
+Read the task, gather the relevant evidence, and choose a next step.
+```
+
+`SkillIndex` reads the frontmatter of every `SKILL.md` below the configured
+directory and builds the link index. It reads a skill body only when
+`read_skill` is called. Skill names must be unique, and every link must refer to
+an indexed skill. Invalid or missing links fail indexing. The index is a
+startup snapshot; rebuild it after changing skill files.
+
+```python
+from skilltrees import SkillIndex, SkillTreeServer
+
+index = SkillIndex("./skills")
+server = SkillTreeServer(index, name="My Skills", allow_search=True)
+server.mcp.run()
+```
+
+The server always exposes `read_skill`. Register `search_skills` with
+`allow_search=True`; it returns a list of matching skill names. Its query can
+be a string (all words must match) or a list of alternative strings (any item
+may match). Entry skills are explicitly selected, not inferred from
+graph structure; set them by name with
+`server.index.entry_skills = ["investigate"]`. Register the optional
+`list_entry_skills` tool with `expose_entry_skills=True`; it returns the
+configured names. Reading a skill returns its contents followed by the name,
+description, and links of its directly linked skills; it does not return their
+bodies.
+
+The default `SkillIndex` link mode is `directed`; cycles and disconnected
+components are allowed. `SkillIndex("./skills", link_mode="undirected")` is
+reserved for a future implementation and currently raises `NotImplementedError`.
+
+To specialize the server, subclass `SkillTreeServer` and register additional
+FastMCP tools on `self.mcp`:
+
+```python
+from skilltrees import SkillIndex, SkillTreeServer
+
+
+class ProjectSkills(SkillTreeServer):
+    def __init__(self, index: SkillIndex) -> None:
+        super().__init__(index, name="Project Skills")
+
+        @self.mcp.tool()
+        def project_status() -> str:
+            """Return project-specific status."""
+            return "Project status is available."
+
+
+server = ProjectSkills(SkillIndex("./skills"))
+```
 
 # Motivation for skill trees
 

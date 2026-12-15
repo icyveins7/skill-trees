@@ -1,9 +1,11 @@
 [project]
 name = "skill-trees"
 version = "0.1.0"
-description = "Skill trees"
-requires-python = ">=3.12"
+description = "Build FastMCP servers from connected skill files."
+requires-python = ">=3.12,<4.0"
 dependencies = [
+    "fastmcp>=2.14.7,<5.0.0",
+    "pyyaml>=6.0.2",
 ]
 
 

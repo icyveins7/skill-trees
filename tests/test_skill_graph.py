@@ -1,0 +1,246 @@
+"""Tests for the directed skill graph and FastMCP server."""
+
+from __future__ import annotations
+
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+
+from skilltrees import SkillIndex, SkillTreeServer
+
+
+class SkillIndexTests(unittest.TestCase):
+    """Verify skill indexing and directed-link behavior."""
+
+    def setUp(self) -> None:
+        """Create a temporary skills directory."""
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.skills_dir = Path(self.temp_dir.name)
+
+    def tearDown(self) -> None:
+        """Remove the temporary skills directory."""
+        self.temp_dir.cleanup()
+
+    def write_skill(
+        self,
+        folder: str,
+        name: str,
+        description: str,
+        content: str,
+        links: tuple[str, ...] = (),
+    ) -> None:
+        """Write a SKILL.md fixture.
+
+        Parameters
+        ----------
+        folder : str
+            Folder for the skill.
+        name : str
+            Skill name.
+        description : str
+            Skill description.
+        content : str
+            Skill body.
+        links : tuple[str, ...], default=()
+            Directed links declared by the skill.
+        """
+        skill_dir = self.skills_dir / folder
+        skill_dir.mkdir(parents=True, exist_ok=True)
+        links_yaml = "\n".join(f"  - {link}" for link in links)
+        link_field = f"links:\n{links_yaml}\n" if links else "links: []\n"
+        (skill_dir / "SKILL.md").write_text(
+            "---\n"
+            f"name: {name}\n"
+            f"description: {description}\n"
+            f"{link_field}"
+            "---\n"
+            f"{content}",
+            encoding="utf-8",
+        )
+
+    def test_entry_skills_are_explicit_and_may_be_middle_nodes(self) -> None:
+        """Allow users to choose entry skills independent of graph topology."""
+        self.write_skill("a", "alpha", "Alpha root", "Alpha body", ("beta",))
+        self.write_skill("b", "beta", "Beta child", "Beta body")
+        self.write_skill("c", "gamma", "Gamma root", "Gamma body")
+
+        index = SkillIndex(self.skills_dir)
+
+        self.assertEqual(index.entry_skills, [])
+        index.entry_skills = ["beta", "gamma"]
+        self.assertEqual(index.entry_skills, ["beta", "gamma"])
+        index.entry_skills.append("alpha")
+        self.assertEqual(index.entry_skills, ["beta", "gamma", "alpha"])
+
+    def test_list_entry_skills_returns_name_lists(self) -> None:
+        """Return configured entry names and an empty list when unset."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
+        self.write_skill("b", "beta", "Beta skill", "Beta body")
+        index = SkillIndex(self.skills_dir)
+        server = SkillTreeServer(index, expose_entry_skills=True)
+
+        self.assertEqual(server.list_entry_skills(), [])
+        index.entry_skills = ["beta", "alpha"]
+        self.assertEqual(server.list_entry_skills(), ["beta", "alpha"])
+
+    def test_invalid_entry_skills_are_rejected(self) -> None:
+        """Reject entry names that are missing or duplicated."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
+        index = SkillIndex(self.skills_dir)
+
+        with self.assertRaisesRegex(ValueError, "Unknown entry skill"):
+            index.entry_skills = ["missing"]
+        with self.assertRaisesRegex(ValueError, "must be unique"):
+            index.entry_skills = ["alpha", "alpha"]
+
+    def test_discovery_tools_are_opt_in(self) -> None:
+        """Register search and entry tools only when requested."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
+        index = SkillIndex(self.skills_dir)
+        index.entry_skills = ["alpha"]
+
+        default_server = SkillTreeServer(index)
+        default_tools = asyncio.run(default_server.mcp.list_tools())
+        default_names = [tool.name for tool in default_tools]
+        self.assertIn("read_skill", default_names)
+        self.assertNotIn("search_skills", default_names)
+        self.assertNotIn("list_entry_skills", default_names)
+
+        search_server = SkillTreeServer(index, allow_search=True)
+        search_tools = asyncio.run(search_server.mcp.list_tools())
+        self.assertIn("search_skills", [tool.name for tool in search_tools])
+
+        entry_server = SkillTreeServer(index, expose_entry_skills=True)
+        entry_tools = asyncio.run(entry_server.mcp.list_tools())
+        self.assertIn("list_entry_skills", [tool.name for tool in entry_tools])
+
+    def test_skill_names_follow_discovery_order(self) -> None:
+        """Return all skill names in discovery order."""
+        self.write_skill("a", "zeta", "Zeta skill", "Zeta body")
+        self.write_skill("z", "alpha", "Alpha skill", "Alpha body")
+
+        index = SkillIndex(self.skills_dir)
+
+        self.assertEqual(index.skill_names, ["zeta", "alpha"])
+
+    def test_search_skills_returns_name_lists(self) -> None:
+        """Return matching names for string and alternative-list queries."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
+        self.write_skill("b", "beta", "Beta skill", "Beta body")
+        server = SkillTreeServer(SkillIndex(self.skills_dir), allow_search=True)
+
+        self.assertEqual(server.search_skills("alpha"), ["alpha"])
+        self.assertEqual(server.search_skills(["alpha", "beta"]), ["alpha", "beta"])
+        self.assertEqual(server.search_skills("unmatched"), [])
+
+    def test_cycles_are_allowed_and_searchable(self) -> None:
+        """Allow directed cycles without inventing an entry point."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body", ("beta",))
+        self.write_skill("b", "beta", "Beta skill", "Beta body", ("alpha",))
+
+        index = SkillIndex(self.skills_dir)
+
+        self.assertEqual(index.entry_skills, [])
+        self.assertEqual(index.search("alpha"), ["alpha"])
+        self.assertFalse(hasattr(index.get("alpha"), "content"))
+        self.assertEqual(index.get("alpha").contents(), "Alpha body")
+
+    def test_missing_link_fails_during_indexing(self) -> None:
+        """Reject links to skills that are not indexed."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body", ("missing",))
+
+        with self.assertRaisesRegex(ValueError, "links to missing skill"):
+            SkillIndex(self.skills_dir)
+
+    def test_duplicate_names_fail_during_indexing(self) -> None:
+        """Reject duplicate skill names."""
+        self.write_skill("a", "same", "First skill", "First body")
+        self.write_skill("b", "same", "Second skill", "Second body")
+
+        with self.assertRaisesRegex(ValueError, "Duplicate skill name"):
+            SkillIndex(self.skills_dir)
+
+    def test_undirected_mode_is_not_implemented(self) -> None:
+        """Reject undirected mode until it is implemented."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
+
+        with self.assertRaises(NotImplementedError):
+            SkillIndex(self.skills_dir, link_mode="undirected")
+
+    def test_read_skill_appends_only_linked_frontmatter(self) -> None:
+        """Append linked metadata without exposing linked skill bodies."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body", ("beta",))
+        self.write_skill("b", "beta", "Beta skill", "Beta body", ("gamma",))
+        self.write_skill("c", "gamma", "Gamma skill", "Gamma body")
+        server = SkillTreeServer(SkillIndex(self.skills_dir))
+
+        response = server.read_skill("alpha")
+
+        self.assertIn("Alpha body", response)
+        self.assertIn("name: beta", response)
+        self.assertIn("description: Beta skill", response)
+        self.assertIn("- gamma", response)
+        self.assertNotIn("Beta body", response)
+        self.assertNotIn("Gamma skill", response)
+        self.assertNotIn("Gamma body", response)
+
+    def test_read_skill_without_links_suggests_available_paths(self) -> None:
+        """Recommend only discovery tools exposed by the server."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
+        self.write_skill("b", "beta", "Beta skill", "Beta body")
+        index = SkillIndex(self.skills_dir)
+        index.entry_skills = ["alpha", "beta"]
+
+        default_response = SkillTreeServer(index).read_skill("alpha")
+        self.assertIn("No linked skills are available.", default_response)
+        self.assertNotIn("Linked skills", default_response)
+        self.assertNotIn("search for another skill", default_response)
+        self.assertNotIn("entry skill", default_response)
+        self.assertIn(
+            "read another relevant skill you already identified",
+            default_response,
+        )
+
+        configured_server = SkillTreeServer(
+            index,
+            allow_search=True,
+            expose_entry_skills=True,
+        )
+        configured_response = configured_server.read_skill("alpha")
+        self.assertIn("search for another skill", configured_response)
+        self.assertIn("choose another configured entry skill", configured_response)
+
+    def test_subclass_can_register_custom_tools(self) -> None:
+        """Allow subclasses to add tools to the FastMCP instance."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
+
+        class SpecializedServer(SkillTreeServer):
+            """A server with one additional tool."""
+
+            def __init__(self, index: SkillIndex) -> None:
+                """Create the server and register a custom tool.
+
+                Parameters
+                ----------
+                index : SkillIndex
+                    Indexed skill collection.
+                """
+                super().__init__(index)
+
+                @self.mcp.tool()
+                def custom_tool() -> str:
+                    """Return a custom response."""
+                    return "custom"
+
+        server = SpecializedServer(SkillIndex(self.skills_dir))
+        tool_names = [
+            tool.name for tool in asyncio.run(server.mcp.list_tools())
+        ]
+
+        self.assertIn("custom_tool", tool_names)
+        self.assertIn("read_skill", tool_names)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,347 @@
+"""Load and query skills from a directory of SKILL.md files."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+
+LinkMode = Literal["directed", "undirected"]
+SkillSummary = dict[str, str | list[str]]
+
+
+class Skill:
+    """Load and expose one SKILL.md file."""
+
+    def __init__(self, path: str | Path) -> None:
+        """Read and validate a skill's frontmatter.
+
+        Parameters
+        ----------
+        path : str | Path
+            Path to the skill's SKILL.md file.
+
+        Raises
+        ------
+        ValueError
+            If the file or its frontmatter is invalid.
+        """
+        self._path = Path(path)
+        metadata, self._body_offset = self._load_frontmatter()
+
+        name = metadata.get("name")
+        description = metadata.get("description")
+        links = metadata.get("links", [])
+
+        if not isinstance(name, str) or not name.strip() or name != name.strip():
+            raise ValueError(f"Skill name must be a non-empty string in {self.path}")
+        if (
+            not isinstance(description, str)
+            or not description.strip()
+            or description != description.strip()
+        ):
+            raise ValueError(
+                f"Skill description must be a non-empty string in {self.path}"
+            )
+        if not isinstance(links, list) or any(
+            not isinstance(link, str) or not link.strip() or link != link.strip()
+            for link in links
+        ):
+            raise ValueError(
+                f"Skill links must be a list of non-empty names in {self.path}"
+            )
+        if len(set(links)) != len(links):
+            raise ValueError(f"Skill links contain duplicates in {self.path}")
+
+        self._name = name
+        self._description = description
+        self._links = tuple(links)
+
+    @property
+    def name(self) -> str:
+        """Return the skill name."""
+        return self._name
+
+    @property
+    def description(self) -> str:
+        """Return the skill description."""
+        return self._description
+
+    @property
+    def links(self) -> tuple[str, ...]:
+        """Return the skill's directed links."""
+        return self._links
+
+    @property
+    def path(self) -> Path:
+        """Return the source SKILL.md path."""
+        return self._path
+
+    def contents(self) -> str:
+        """Read the skill body from its source file.
+
+        Returns
+        -------
+        str
+            Skill body, excluding YAML frontmatter.
+
+        Raises
+        ------
+        ValueError
+            If the skill body cannot be read as UTF-8.
+        """
+        try:
+            with self.path.open("rb") as stream:
+                stream.seek(self._body_offset)
+                return stream.read().decode("utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise ValueError(
+                f"Could not read skill body from {self.path}: {exc}"
+            ) from exc
+
+    def _load_frontmatter(self) -> tuple[dict[str, Any], int]:
+        """Read and parse the YAML frontmatter without loading the body.
+
+        Returns
+        -------
+        tuple[dict[str, Any], int]
+            Parsed metadata and the byte offset where the body begins.
+
+        Raises
+        ------
+        ValueError
+            If the file has invalid or unreadable frontmatter.
+        """
+        try:
+            with self.path.open("rb") as stream:
+                opening_line = stream.readline()
+                if opening_line.strip() != b"---":
+                    raise ValueError(f"Missing YAML frontmatter in {self.path}")
+
+                frontmatter_lines: list[bytes] = []
+                while True:
+                    line = stream.readline()
+                    if not line:
+                        raise ValueError(f"Unclosed YAML frontmatter in {self.path}")
+                    if line.strip() == b"---":
+                        body_offset = stream.tell()
+                        break
+                    frontmatter_lines.append(line)
+        except OSError as exc:
+            raise ValueError(f"Could not read skill file {self.path}: {exc}") from exc
+
+        try:
+            frontmatter = b"".join(frontmatter_lines).decode("utf-8")
+            metadata = yaml.safe_load(frontmatter)
+        except (UnicodeDecodeError, yaml.YAMLError) as exc:
+            raise ValueError(
+                f"Invalid YAML frontmatter in {self.path}: {exc}"
+            ) from exc
+        if not isinstance(metadata, dict):
+            raise ValueError(f"YAML frontmatter must be a mapping in {self.path}")
+
+        return metadata, body_offset
+
+    def summary(self) -> SkillSummary:
+        """Return the discovery metadata for this skill.
+
+        Returns
+        -------
+        SkillSummary
+            The skill name, description, and outgoing links.
+        """
+        return {
+            "name": self.name,
+            "description": self.description,
+            "links": list(self.links),
+        }
+
+
+class SkillIndex:
+    """Index skills and their directed links from a directory tree."""
+
+    def __init__(
+        self,
+        skills_dir: str | Path,
+        link_mode: LinkMode = "directed",
+    ) -> None:
+        """Build an index from all SKILL.md files beneath a directory.
+
+        Parameters
+        ----------
+        skills_dir : str | Path
+            Root directory containing skill folders.
+        link_mode : LinkMode, default="directed"
+            Direction semantics for links. Undirected links are not implemented.
+
+        Raises
+        ------
+        FileNotFoundError
+            If the skills directory does not exist.
+        NotImplementedError
+            If undirected links are requested.
+        ValueError
+            If a skill file or link is invalid.
+        """
+        if link_mode == "undirected":
+            raise NotImplementedError("Undirected skill links are not implemented.")
+        if link_mode != "directed":
+            raise ValueError(f"Unsupported link mode: {link_mode!r}")
+
+        self.skills_dir = Path(skills_dir)
+        if not self.skills_dir.is_dir():
+            raise FileNotFoundError(f"Skills directory does not exist: {self.skills_dir}")
+
+        skill_files = sorted(self.skills_dir.rglob("SKILL.md"))
+        if not skill_files:
+            raise ValueError(f"No SKILL.md files found under: {self.skills_dir}")
+
+        self._skills: dict[str, Skill] = {}
+        for skill_file in skill_files:
+            skill = Skill(skill_file)
+            if skill.name in self._skills:
+                raise ValueError(
+                    f"Duplicate skill name {skill.name!r} in "
+                    f"{self._skills[skill.name].path} and {skill_file}"
+                )
+            self._skills[skill.name] = skill
+
+        for skill in self._skills.values():
+            for linked_name in skill.links:
+                if linked_name not in self._skills:
+                    raise ValueError(
+                        f"Skill {skill.name!r} links to missing skill "
+                        f"{linked_name!r} in {skill.path}"
+                    )
+
+        self._entry_skills: list[str] = []
+
+    @property
+    def entry_skills(self) -> list[str]:
+        """Return explicitly selected entry skill names.
+
+        Returns
+        -------
+        list[str]
+            Entry skill names in selection order.
+        """
+        return self._entry_skills
+
+    @property
+    def skill_names(self) -> list[str]:
+        """Return all skill names in index order.
+
+        Returns
+        -------
+        list[str]
+            All indexed skill names in discovery order.
+        """
+        return list(self._skills)
+
+    @entry_skills.setter
+    def entry_skills(self, names: Iterable[str]) -> None:
+        """Set entry skills by name.
+
+        Parameters
+        ----------
+        names : Iterable[str]
+            Names of the skills to expose as entry points.
+
+        Raises
+        ------
+        ValueError
+            If a name is invalid, duplicated, or not in the index.
+        """
+        if isinstance(names, str):
+            raise ValueError("Entry skills must be an iterable of names, not a string")
+
+        selected = tuple(names)
+        if any(not isinstance(name, str) or not name.strip() for name in selected):
+            raise ValueError("Entry skill names must be non-empty strings")
+        if len(set(selected)) != len(selected):
+            raise ValueError("Entry skill names must be unique")
+
+        missing = [name for name in selected if name not in self._skills]
+        if missing:
+            raise ValueError(f"Unknown entry skill(s): {', '.join(missing)}")
+
+        self._entry_skills = list(selected)
+
+    def get(self, name: str) -> Skill:
+        """Return a skill by its name.
+
+        Parameters
+        ----------
+        name : str
+            Unique skill name.
+
+        Returns
+        -------
+        Skill
+            The matching skill.
+
+        Raises
+        ------
+        ValueError
+            If no skill has the requested name.
+        """
+        try:
+            return self._skills[name]
+        except KeyError as exc:
+            raise ValueError(f"No skill named {name!r}") from exc
+
+    def linked_skills(self, name: str) -> tuple[Skill, ...]:
+        """Return the skills directly linked from a skill.
+
+        Parameters
+        ----------
+        name : str
+            Name of the source skill.
+
+        Returns
+        -------
+        tuple[Skill, ...]
+            Directly linked skills in declaration order.
+        """
+        skill = self.get(name)
+        return tuple(self._skills[linked_name] for linked_name in skill.links)
+
+    def search(self, query: str | list[str]) -> list[str]:
+        """Search skill names and descriptions.
+
+        Parameters
+        ----------
+        query : str | list[str]
+            A string requires all its words to match. List items are alternative
+            queries, any of which may match.
+
+        Returns
+        -------
+        list[str]
+            Matching skill names in alphabetical order.
+        """
+        queries = [query] if isinstance(query, str) else query
+        if not isinstance(queries, list) or any(
+            not isinstance(item, str) for item in queries
+        ):
+            raise TypeError("Search query must be a string or a list of strings")
+
+        term_groups = [
+            item.casefold().split() for item in queries if item.strip()
+        ]
+        if not term_groups:
+            return []
+
+        return [
+            skill.name
+            for skill in sorted(self._skills.values(), key=lambda item: item.name)
+            if any(
+                all(
+                    term in f"{skill.name} {skill.description}".casefold()
+                    for term in terms
+                )
+                for terms in term_groups
+            )
+        ]
