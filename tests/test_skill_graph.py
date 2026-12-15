@@ -482,6 +482,42 @@ class SkillIndexTests(unittest.TestCase):
         index.reload()
         self.assertEqual(index.get("alpha").contents(), "Alpha body\n")
 
+    def test_duplicate_yaml_keys_are_rejected(self) -> None:
+        """Reject repeated YAML keys instead of keeping the last value."""
+        path = self.write_raw_skill(
+            "a",
+            "---\n"
+            "name: alpha\n"
+            "description: First description\n"
+            "name: beta\n"
+            "links: []\n"
+            "---\n"
+            "Body\n",
+        )
+        with self.assertRaises(ValueError) as caught:
+            SkillIndex(self.skills_dir)
+        message = str(caught.exception)
+        self.assertIn(str(path), message)
+        self.assertIn("duplicate key", message)
+        self.assertIn("'name'", message)
+
+    def test_duplicate_nested_yaml_keys_are_rejected(self) -> None:
+        """Reject duplicate keys nested under another frontmatter mapping."""
+        self.write_raw_skill(
+            "a",
+            "---\n"
+            "name: alpha\n"
+            "description: Alpha skill\n"
+            "links: []\n"
+            "extra:\n"
+            "  a: 1\n"
+            "  a: 2\n"
+            "---\n"
+            "Body\n",
+        )
+        with self.assertRaisesRegex(ValueError, "duplicate key"):
+            SkillIndex(self.skills_dir, allow_extra_keys=True)
+
 
 if __name__ == "__main__":
     unittest.main()

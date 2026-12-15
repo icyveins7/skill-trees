@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Hashable, Iterable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -16,6 +16,51 @@ class Skill:
     """Load and expose one SKILL.md file."""
 
     _ALLOWED_FRONTMATTER_KEYS = frozenset({"name", "description", "links"})
+
+    class _UniqueKeyLoader(yaml.SafeLoader):
+        """Safe YAML loader that rejects duplicate mapping keys."""
+
+        def construct_mapping(
+            self,
+            node: yaml.Node,
+            deep: bool = False,
+        ) -> dict[Any, Any]:
+            """Build a mapping and reject repeated keys.
+
+            Parameters
+            ----------
+            node : yaml.Node
+                YAML node being constructed.
+            deep : bool, default=False
+                Whether to construct nested nodes deeply.
+
+            Returns
+            -------
+            dict[Any, Any]
+                The constructed mapping.
+
+            Raises
+            ------
+            yaml.constructor.ConstructorError
+                If a mapping contains the same key more than once.
+            """
+            if isinstance(node, yaml.MappingNode):
+                seen: set[Any] = set()
+                for key_node, _value_node in node.value:
+                    if key_node.tag == "tag:yaml.org,2002:merge":
+                        continue
+                    key = self.construct_object(key_node, deep=deep)
+                    if not isinstance(key, Hashable):
+                        continue
+                    if key in seen:
+                        raise yaml.constructor.ConstructorError(
+                            "while constructing a mapping",
+                            node.start_mark,
+                            f"found duplicate key {key!r}",
+                            key_node.start_mark,
+                        )
+                    seen.add(key)
+            return super().construct_mapping(node, deep)
 
     def __init__(self, path: str | Path, *, allow_extra_keys: bool = False) -> None:
         """Read and validate a skill's frontmatter.
@@ -185,7 +230,7 @@ class Skill:
         """
         try:
             frontmatter = b"".join(frontmatter_lines).decode("utf-8")
-            metadata = yaml.safe_load(frontmatter)
+            metadata = yaml.load(frontmatter, Loader=self._UniqueKeyLoader)
         except (UnicodeDecodeError, yaml.YAMLError) as exc:
             raise ValueError(
                 f"Invalid YAML frontmatter in {self.path}: {exc}"
