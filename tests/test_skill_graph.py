@@ -431,6 +431,57 @@ class SkillIndexTests(unittest.TestCase):
         self.assertEqual(index.get("beta").contents(), "Beta body\n")
         self.assertNotIn("# end", index.get("beta").contents())
 
+    def test_unknown_frontmatter_keys_are_rejected(self) -> None:
+        """Reject frontmatter keys other than name, description, and links."""
+        path = self.write_raw_skill(
+            "a",
+            "---\n"
+            "name: alpha\n"
+            "description: Alpha skill\n"
+            "link: beta\n"
+            "owner: docs\n"
+            "---\n"
+            "Alpha body\n",
+        )
+        with self.assertRaises(ValueError) as caught:
+            SkillIndex(self.skills_dir)
+        message = str(caught.exception)
+        self.assertIn(str(path), message)
+        self.assertIn("'link'", message)
+        self.assertIn("'owner'", message)
+        self.assertIn("Allowed keys: description, links, name.", message)
+
+    def test_allow_extra_keys_permits_unknown_frontmatter(self) -> None:
+        """Index extra frontmatter keys only when the index opts in."""
+        self.write_raw_skill(
+            "a",
+            "---\n"
+            "name: alpha\n"
+            "description: Alpha skill\n"
+            "link: beta\n"
+            "links:\n"
+            "  - beta\n"
+            "---\n"
+            "Alpha body\n",
+        )
+        self.write_raw_skill(
+            "b",
+            "---\n"
+            "name: beta\n"
+            "description: Beta skill\n"
+            "owner: docs\n"
+            "links: []\n"
+            "---\n"
+            "Beta body\n",
+        )
+        with self.assertRaisesRegex(ValueError, "Unknown frontmatter key"):
+            SkillIndex(self.skills_dir)
+        index = SkillIndex(self.skills_dir, allow_extra_keys=True)
+        self.assertEqual(index.get("alpha").links, ("beta",))
+        self.assertEqual(index.linked_skills("alpha")[0].name, "beta")
+        index.reload()
+        self.assertEqual(index.get("alpha").contents(), "Alpha body\n")
+
 
 if __name__ == "__main__":
     unittest.main()

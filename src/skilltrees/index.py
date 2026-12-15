@@ -15,13 +15,17 @@ SkillSummary = dict[str, str | list[str]]
 class Skill:
     """Load and expose one SKILL.md file."""
 
-    def __init__(self, path: str | Path) -> None:
+    _ALLOWED_FRONTMATTER_KEYS = frozenset({"name", "description", "links"})
+
+    def __init__(self, path: str | Path, *, allow_extra_keys: bool = False) -> None:
         """Read and validate a skill's frontmatter.
 
         Parameters
         ----------
         path : str | Path
             Path to the skill's SKILL.md file.
+        allow_extra_keys : bool, default=False
+            Whether keys other than name, description, and links are accepted.
 
         Raises
         ------
@@ -29,6 +33,7 @@ class Skill:
             If the file or its frontmatter is invalid.
         """
         self._path = Path(path)
+        self._allow_extra_keys = allow_extra_keys
         try:
             with self.path.open("rb") as stream:
                 opening_line = stream.readline()
@@ -210,6 +215,23 @@ class Skill:
         ValueError
             If name, description, or links are invalid.
         """
+        if not self._allow_extra_keys:
+            unknown = sorted(
+                (
+                    key
+                    for key in metadata
+                    if key not in self._ALLOWED_FRONTMATTER_KEYS
+                ),
+                key=str,
+            )
+            if unknown:
+                unknown_text = ", ".join(repr(key) for key in unknown)
+                allowed_text = ", ".join(sorted(self._ALLOWED_FRONTMATTER_KEYS))
+                raise ValueError(
+                    f"Unknown frontmatter key(s) {unknown_text} in {self.path}. "
+                    f"Allowed keys: {allowed_text}."
+                )
+
         name = metadata.get("name")
         description = metadata.get("description")
         links = metadata.get("links", [])
@@ -262,6 +284,8 @@ class SkillIndex:
         self,
         skills_dir: str | Path,
         link_mode: LinkMode = "directed",
+        *,
+        allow_extra_keys: bool = False,
     ) -> None:
         """Build an index from all SKILL.md files beneath a directory.
 
@@ -271,6 +295,9 @@ class SkillIndex:
             Root directory containing skill folders.
         link_mode : LinkMode, default="directed"
             Direction semantics for links. Undirected links are not implemented.
+        allow_extra_keys : bool, default=False
+            Whether frontmatter keys other than name, description, and links
+            are accepted. Unknown keys are rejected by default.
 
         Raises
         ------
@@ -287,6 +314,7 @@ class SkillIndex:
             raise ValueError(f"Unsupported link mode: {link_mode!r}")
 
         self.skills_dir = Path(skills_dir)
+        self._allow_extra_keys = allow_extra_keys
         self._entry_skills: list[str] = []
         self._skills: dict[str, Skill] = {}
         self.reload()
@@ -340,7 +368,7 @@ class SkillIndex:
 
         skills: dict[str, Skill] = {}
         for skill_file in skill_files:
-            skill = Skill(skill_file)
+            skill = Skill(skill_file, allow_extra_keys=self._allow_extra_keys)
             if skill.name in skills:
                 raise ValueError(
                     f"Duplicate skill name {skill.name!r} in "
