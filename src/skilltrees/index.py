@@ -83,6 +83,7 @@ class Skill:
         self._name = name
         self._description = description
         self._links = tuple(links)
+        self._remember_file_stat()
 
     @property
     def name(self) -> str:
@@ -103,6 +104,43 @@ class Skill:
     def path(self) -> Path:
         """Return the source SKILL.md path."""
         return self._path
+
+    @property
+    def indexed_size(self) -> int:
+        """Return the file size in bytes recorded when this skill was indexed.
+
+        Returns
+        -------
+        int
+            Size of the SKILL.md file at index time.
+        """
+        return self._indexed_size
+
+    @property
+    def indexed_mtime_ns(self) -> int:
+        """Return the file mtime recorded when this skill was indexed.
+
+        Returns
+        -------
+        int
+            ``stat`` mtime in nanoseconds at index time.
+        """
+        return self._indexed_mtime_ns
+
+    def _remember_file_stat(self) -> None:
+        """Record the skill file's size and mtime for this snapshot.
+
+        Raises
+        ------
+        ValueError
+            If the file cannot be stat'ed.
+        """
+        try:
+            stat_result = self.path.stat()
+        except OSError as exc:
+            raise ValueError(f"Could not read skill file {self.path}: {exc}") from exc
+        self._indexed_size = stat_result.st_size
+        self._indexed_mtime_ns = stat_result.st_mtime_ns
 
     def contents(self) -> str:
         """Re-read the skill body from its source file.

@@ -284,6 +284,30 @@ class SkillIndexTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             skill.contents()
 
+    def test_index_records_file_size_and_mtime(self) -> None:
+        """Store each skill file's size and mtime from index time."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
+        index = SkillIndex(self.skills_dir)
+        path = self.skills_dir / "a" / "SKILL.md"
+        stat_result = path.stat()
+        skill = index.get("alpha")
+
+        self.assertEqual(skill.indexed_size, stat_result.st_size)
+        self.assertEqual(skill.indexed_mtime_ns, stat_result.st_mtime_ns)
+
+        path.write_text(
+            "---\n"
+            "name: alpha\n"
+            "description: Alpha skill expanded in place\n"
+            "links: []\n"
+            "---\n"
+            "Alpha body\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(skill.indexed_size, stat_result.st_size)
+        self.assertEqual(skill.indexed_mtime_ns, stat_result.st_mtime_ns)
+        self.assertNotEqual(skill.indexed_size, path.stat().st_size)
+
 
 if __name__ == "__main__":
     unittest.main()
