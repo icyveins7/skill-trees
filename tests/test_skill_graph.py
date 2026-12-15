@@ -284,6 +284,33 @@ class SkillIndexTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             skill.contents()
 
+    def test_changed_name_or_links_mark_the_index_stale(self) -> None:
+        """Reject reads when the on-disk name or links differ from the snapshot."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body", ("beta",))
+        self.write_skill("b", "beta", "Beta skill", "Beta body")
+        self.write_skill("c", "gamma", "Gamma skill", "Gamma body")
+        index = SkillIndex(self.skills_dir)
+        server = SkillTreeServer(index)
+        path = self.skills_dir / "a" / "SKILL.md"
+        original = path.read_text(encoding="utf-8")
+
+        path.write_text(
+            original.replace("description: Alpha skill", "description: Revised"),
+            encoding="utf-8",
+        )
+        self.assertEqual(index.get("alpha").contents().strip(), "Alpha body")
+        self.assertEqual(index.get("alpha").description, "Alpha skill")
+
+        path.write_text(original.replace("name: alpha", "name: omega"), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "index is stale"):
+            server.read_skill("alpha")
+        self.assertEqual(index.get("alpha").name, "alpha")
+
+        path.write_text(original.replace("  - beta", "  - gamma"), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "rebuilt"):
+            index.get("alpha").contents()
+        self.assertEqual(index.get("alpha").links, ("beta",))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 
@@ -46,43 +46,9 @@ class Skill:
         except OSError as exc:
             raise ValueError(f"Could not read skill file {self.path}: {exc}") from exc
 
-        try:
-            frontmatter = b"".join(frontmatter_lines).decode("utf-8")
-            metadata = yaml.safe_load(frontmatter)
-        except (UnicodeDecodeError, yaml.YAMLError) as exc:
-            raise ValueError(
-                f"Invalid YAML frontmatter in {self.path}: {exc}"
-            ) from exc
-        if not isinstance(metadata, dict):
-            raise ValueError(f"YAML frontmatter must be a mapping in {self.path}")
-
-        name = metadata.get("name")
-        description = metadata.get("description")
-        links = metadata.get("links", [])
-
-        if not isinstance(name, str) or not name.strip() or name != name.strip():
-            raise ValueError(f"Skill name must be a non-empty string in {self.path}")
-        if (
-            not isinstance(description, str)
-            or not description.strip()
-            or description != description.strip()
-        ):
-            raise ValueError(
-                f"Skill description must be a non-empty string in {self.path}"
-            )
-        if not isinstance(links, list) or any(
-            not isinstance(link, str) or not link.strip() or link != link.strip()
-            for link in links
-        ):
-            raise ValueError(
-                f"Skill links must be a list of non-empty names in {self.path}"
-            )
-        if len(set(links)) != len(links):
-            raise ValueError(f"Skill links contain duplicates in {self.path}")
-
-        self._name = name
-        self._description = description
-        self._links = tuple(links)
+        self._name, self._description, self._links = self._fields_from_metadata(
+            self._parse_frontmatter_lines(frontmatter_lines)
+        )
 
     @property
     def name(self) -> str:
@@ -108,6 +74,7 @@ class Skill:
         """Re-read the skill body from its source file.
 
         Skip lines until the closing frontmatter fence and return the rest.
+        If the name or links no longer match the snapshot, the index is stale.
         The body is not read while the skill is indexed.
 
         Returns
@@ -118,23 +85,115 @@ class Skill:
         Raises
         ------
         ValueError
-            If the skill file or its frontmatter cannot be read.
+            If the skill file cannot be read, its frontmatter is invalid, or
+            its name or links differ from the indexed snapshot.
         """
         try:
             with self.path.open("rb") as stream:
                 opening_line = stream.readline()
                 if opening_line.strip() != b"---":
                     raise ValueError(f"Missing YAML frontmatter in {self.path}")
+                frontmatter_lines: list[bytes] = []
                 while True:
                     line = stream.readline()
                     if not line:
                         raise ValueError(f"Unclosed YAML frontmatter in {self.path}")
                     if line.strip() == b"---":
-                        return stream.read().decode("utf-8")
+                        body = stream.read().decode("utf-8")
+                        break
+                    frontmatter_lines.append(line)
         except (OSError, UnicodeDecodeError) as exc:
             raise ValueError(
                 f"Could not read skill body from {self.path}: {exc}"
             ) from exc
+
+        name, _description, links = self._fields_from_metadata(
+            self._parse_frontmatter_lines(frontmatter_lines)
+        )
+        if name != self._name or links != self._links:
+            raise ValueError(
+                "Skill index is stale and must be rebuilt "
+                f"for {self.path}: name or links changed since indexing "
+                f"(indexed name {self._name!r}, links {list(self._links)!r}; "
+                f"file now has name {name!r}, links {list(links)!r})."
+            )
+        return body
+
+    def _parse_frontmatter_lines(self, frontmatter_lines: list[bytes]) -> dict[str, Any]:
+        """Parse frontmatter lines that were already read.
+
+        Parameters
+        ----------
+        frontmatter_lines : list[bytes]
+            Lines between the frontmatter fences, without the fences.
+
+        Returns
+        -------
+        dict[str, Any]
+            Parsed frontmatter mapping.
+
+        Raises
+        ------
+        ValueError
+            If the lines are not valid YAML or are not a mapping.
+        """
+        try:
+            frontmatter = b"".join(frontmatter_lines).decode("utf-8")
+            metadata = yaml.safe_load(frontmatter)
+        except (UnicodeDecodeError, yaml.YAMLError) as exc:
+            raise ValueError(
+                f"Invalid YAML frontmatter in {self.path}: {exc}"
+            ) from exc
+        if not isinstance(metadata, dict):
+            raise ValueError(f"YAML frontmatter must be a mapping in {self.path}")
+        return metadata
+
+    def _fields_from_metadata(
+        self,
+        metadata: dict[str, Any],
+    ) -> tuple[str, str, tuple[str, ...]]:
+        """Validate the name, description, and links in frontmatter.
+
+        Parameters
+        ----------
+        metadata : dict[str, Any]
+            Parsed YAML frontmatter.
+
+        Returns
+        -------
+        tuple[str, str, tuple[str, ...]]
+            Skill name, description, and declared links.
+
+        Raises
+        ------
+        ValueError
+            If name, description, or links are invalid.
+        """
+        name = metadata.get("name")
+        description = metadata.get("description")
+        links = metadata.get("links", [])
+
+        if not isinstance(name, str) or not name.strip() or name != name.strip():
+            raise ValueError(f"Skill name must be a non-empty string in {self.path}")
+        if (
+            not isinstance(description, str)
+            or not description.strip()
+            or description != description.strip()
+        ):
+            raise ValueError(
+                f"Skill description must be a non-empty string in {self.path}"
+            )
+        if not isinstance(links, list) or any(
+            not isinstance(link, str) or not link.strip() or link != link.strip()
+            for link in links
+        ):
+            raise ValueError(
+                f"Skill links must be a list of non-empty names in {self.path}"
+            )
+        if len(set(links)) != len(links):
+            raise ValueError(f"Skill links contain duplicates in {self.path}")
+
+        return name, description, tuple(links)
 
     def summary(self) -> SkillSummary:
         """Return the discovery metadata for this skill.
