@@ -444,6 +444,49 @@ class SkillIndexTests(unittest.TestCase):
         self.assertEqual(skill.description, "keep going\n---\nstill description\n...")
         self.assertEqual(skill.contents(), "Body text\n")
 
+    def test_names_resolve_case_insensitively_to_the_declared_name(self) -> None:
+        """Resolve any ASCII case to the skill name declared in the file."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body", ("BETA",))
+        self.write_skill("b", "beta", "Beta skill", "Beta body")
+        self.write_skill("c", "gamma", "Gamma skill", "Gamma body")
+        index = SkillIndex(self.skills_dir)
+        server = SkillTreeServer(index, expose_entry_skills=True)
+
+        self.assertEqual(index.get("ALPHA").name, "alpha")
+        self.assertEqual(
+            tuple(skill.name for skill in index.linked_skills("AlPhA")),
+            ("beta",),
+        )
+        response = server.read_skill("ALPHA")
+        self.assertIn("Alpha body", response)
+        self.assertIn("name: beta", response)
+        self.assertNotIn("Beta body", response)
+
+        index.entry_skills = ["GAMMA"]
+        self.assertEqual(server.list_entry_skills(), ["gamma"])
+        alone = server.read_skill("GAMMA")
+        self.assertNotIn("choose another configured entry skill", alone)
+
+        with self.assertRaisesRegex(ValueError, "must be unique"):
+            index.entry_skills = ["alpha", "ALPHA"]
+
+    def test_case_only_rename_is_stale_until_reload(self) -> None:
+        """Treat a case-only rename as a snapshot change, then keep the new name."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
+        index = SkillIndex(self.skills_dir)
+        index.entry_skills = ["alpha"]
+        path = self.skills_dir / "a" / "SKILL.md"
+        path.write_text(
+            path.read_text(encoding="utf-8").replace("name: alpha", "name: Alpha"),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "index is stale"):
+            index.get("alpha").contents()
+        index.reload()
+        self.assertEqual(index.get("ALPHA").name, "Alpha")
+        self.assertEqual(index.entry_skills, ["Alpha"])
+        self.assertEqual(index.get("Alpha").contents(), "Alpha body")
+
     def test_column_zero_end_marker_closes_frontmatter(self) -> None:
         """Close frontmatter on --- or ... only when it starts at column 0."""
         self.write_raw_skill(

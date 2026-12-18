@@ -36,7 +36,8 @@ specific ones — `name`, `description`, and `links`; all other keys are ignored
 directory and builds the link index. It reads a skill body only when
 `read_skill` is called, skipping lines until the closing frontmatter fence.
 Skill names must be ASCII and unique ignoring letter case, and every link
-must refer to an indexed skill. Invalid or missing links fail indexing. Names,
+must refer to an indexed skill. `read_skill` accepts any case and resolves it
+to the declared name. Invalid or missing links fail indexing. Names,
 descriptions,
 and links are a snapshot taken at startup. If a skill's name or links change
 on disk, reading it fails because the index is stale. Rebuild that snapshot
