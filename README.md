@@ -27,6 +27,11 @@ links:
 Read the task, gather the relevant evidence, and choose a next step.
 ```
 
+`Skill` parses the frontmatter with `pyyaml` (`yaml.safe_load`). pyyaml does not
+warn about repeated keys: when the same key appears more than once it silently
+keeps the **last** value. We accept any frontmatter keys but only read a few
+specific ones — `name`, `description`, and `links`; all other keys are ignored.
+
 `SkillIndex` reads the frontmatter of every `SKILL.md` below the configured
 directory and builds the link index. It reads a skill body only when
 `read_skill` is called, skipping lines until the closing frontmatter fence.
