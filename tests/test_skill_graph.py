@@ -182,6 +182,34 @@ class SkillIndexTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Duplicate skill name"):
             SkillIndex(self.skills_dir)
 
+    def test_case_insensitive_duplicate_names_fail_during_indexing(self) -> None:
+        """Reject duplicate skill names that differ only by case."""
+        self.write_skill("a", "Alpha", "First skill", "First body")
+        self.write_skill("b", "alpha", "Second skill", "Second body")
+
+        with self.assertRaisesRegex(ValueError, "Duplicate skill name"):
+            SkillIndex(self.skills_dir)
+
+    def test_non_ascii_skill_name_is_rejected(self) -> None:
+        """Reject skill names containing non-ASCII characters."""
+        self.write_skill("a", "café", "Non-ascii name", "Body")
+
+        with self.assertRaisesRegex(ValueError, "must be ASCII"):
+            SkillIndex(self.skills_dir)
+
+    def test_ascii_punctuation_allowed_in_skill_name(self) -> None:
+        """Allow ASCII punctuation in skill names."""
+        self.write_skill("a", "alpha-beta_1", "Name with punctuation", "Body")
+        index = SkillIndex(self.skills_dir)
+        self.assertEqual(index._skills["alpha-beta_1"].name, "alpha-beta_1")
+
+    def test_case_insensitive_duplicate_links_are_rejected(self) -> None:
+        """Reject link duplicates that differ only by case within a skill."""
+        self.write_skill("a", "alpha", "Alpha skill", "Body", ("Beta", "beta"))
+
+        with self.assertRaisesRegex(ValueError, "Skill links contain duplicates"):
+            SkillIndex(self.skills_dir)
+
     def test_undirected_mode_is_not_implemented(self) -> None:
         """Reject undirected mode until it is implemented."""
         self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
