@@ -22,6 +22,7 @@ class SkillIndex:
         self,
         skills_dir: str | Path,
         link_mode: LinkMode = "directed",
+        entry_skill_names: Iterable[str] | None = None,
     ) -> None:
         """Build an index from all SKILL.md files beneath a directory.
 
@@ -31,6 +32,8 @@ class SkillIndex:
             Root directory containing skill folders.
         link_mode : LinkMode, default="directed"
             Direction semantics for links. Undirected links are not implemented.
+        entry_skill_names : Iterable[str] | None, default=None
+            Optional initial entry skill names to validate and select.
 
         Raises
         ------
@@ -39,7 +42,7 @@ class SkillIndex:
         NotImplementedError
             If undirected links are requested.
         ValueError
-            If a skill file or link is invalid.
+            If a skill file, link, or entry skill name is invalid.
         """
         if link_mode == "undirected":
             raise NotImplementedError("Undirected skill links are not implemented.")
@@ -51,6 +54,8 @@ class SkillIndex:
         self._skills: dict[str, Skill] = {}
         self._by_lower: dict[str, str] = {}
         self.reload()
+        if entry_skill_names is not None:
+            self.entry_skill_names = entry_skill_names
 
     def reload(self) -> None:
         """Rebuild the skill snapshot from SKILL.md files on disk.

@@ -116,6 +116,19 @@ class SkillIndexTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must be unique"):
             index.entry_skill_names = ["alpha", "alpha"]
 
+    def test_entry_skill_names_can_be_passed_to_constructor(self) -> None:
+        """Validate and resolve initial entry skill names during initialization."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
+        self.write_skill("b", "beta", "Beta skill", "Beta body")
+
+        index = SkillIndex(self.skills_dir, entry_skill_names=["BETA", "alpha"])
+        self.assertEqual(index.entry_skill_names, ("beta", "alpha"))
+
+        with self.assertRaisesRegex(ValueError, "Unknown entry skill"):
+            SkillIndex(self.skills_dir, entry_skill_names=["missing"])
+        with self.assertRaisesRegex(ValueError, "not a string"):
+            SkillIndex(self.skills_dir, entry_skill_names="alpha")
+
     def test_discovery_tools_are_opt_in(self) -> None:
         """Register search and entry tools only when requested."""
         self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
