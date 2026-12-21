@@ -6,3 +6,7 @@ dist/
 build/
 .venv/
 .pythonenv
+examples/password_tree/skills/
+examples/password_tree/manifest.json
+examples/password_tree/trace.jsonl
+examples/password_tree/failures/
