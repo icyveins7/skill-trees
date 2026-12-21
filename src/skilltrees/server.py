@@ -31,9 +31,9 @@ class SkillTreeServer:
         name : str, default="Skill Tree"
             Name of the FastMCP server.
         allow_search : bool, default=False
-            Whether to register the search_skills tool.
+            Whether to register the :meth:`search_skills` tool.
         expose_entry_skills : bool, default=False
-            Whether to register the list_entry_skills tool.
+            Whether to register the :meth:`list_entry_skills` tool.
         """
         self.index = index
         self._allow_search = allow_search

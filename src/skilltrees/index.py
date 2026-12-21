@@ -276,7 +276,7 @@ class Skill:
 class SkillIndex:
     """Index skills and their directed links from a directory tree.
 
-    Names, descriptions, and links are a snapshot. Call ``reload`` after
+    Names, descriptions, and links are a snapshot. Call :meth:`reload` after
     they change. Skill bodies are re-read from disk.
     """
 
@@ -406,11 +406,17 @@ class SkillIndex:
         dict[str, Skill]
             Shallow copy of the indexed skills in discovery order.
 
+        See Also
+        --------
+        get : Look up a single skill by name without copying the index.
+
         Notes
         -----
         A shallow copy is returned so callers cannot mutate the index's
         internal snapshot out of sync with link validation, case lookups, or
-        entry skills.
+        entry skills. Prefer :meth:`get` when looking up a single skill by
+        name, since it resolves names case-insensitively without copying the
+        dictionary.
         """
         return dict(self._skills)
 
