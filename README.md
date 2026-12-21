@@ -1,6 +1,6 @@
 # skill-trees
 
-`skill-trees` is a framework for building a [code-mode](https://gofastmcp.com/docs/servers/transforms/code-mode) style of MCP, except instead of tools it is just plain-text skills.
+`skill-trees` is a framework for building a [code-mode](https://gofastmcp.com/docs/servers/transforms/code-mode) style of MCP, except instead of tools it is just plain-text skills. This operates on the principle of _progressive disclosure_.
 
 # Usage and how it works
 
