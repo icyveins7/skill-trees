@@ -144,16 +144,32 @@ class SkillIndexTests(unittest.TestCase):
         index = SkillIndex(self.skills_dir)
 
         self.assertEqual(index.skill_names, ["zeta", "alpha"])
+        self.assertEqual(list(index.skills), ["zeta", "alpha"])
+        skills_copy = index.skills
+        skills_copy.clear()
+        self.assertEqual(list(index.skills), ["zeta", "alpha"])
 
-    def test_search_skills_returns_name_lists(self) -> None:
-        """Return matching names for string and alternative-list queries."""
+    def test_search_skills_returns_names_and_descriptions(self) -> None:
+        """Return matching name/description dicts or a no-match message."""
         self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
         self.write_skill("b", "beta", "Beta skill", "Beta body")
         server = SkillTreeServer(SkillIndex(self.skills_dir), allow_search=True)
 
-        self.assertEqual(server.search_skills("alpha"), ["alpha"])
-        self.assertEqual(server.search_skills(["alpha", "beta"]), ["alpha", "beta"])
-        self.assertEqual(server.search_skills("unmatched"), [])
+        self.assertEqual(
+            server.search_skills("alpha"),
+            [{"name": "alpha", "description": "Alpha skill"}],
+        )
+        self.assertEqual(
+            server.search_skills(["alpha", "beta"]),
+            [
+                {"name": "alpha", "description": "Alpha skill"},
+                {"name": "beta", "description": "Beta skill"},
+            ],
+        )
+        self.assertEqual(
+            server.search_skills("unmatched"),
+            "No matching skills found.",
+        )
 
     def test_cycles_are_allowed_and_searchable(self) -> None:
         """Allow directed cycles without inventing an entry point."""
@@ -163,7 +179,8 @@ class SkillIndexTests(unittest.TestCase):
         index = SkillIndex(self.skills_dir)
 
         self.assertEqual(index.entry_skills, ())
-        self.assertEqual(index.search("alpha"), ["alpha"])
+        self.assertEqual(index.search("alpha"), (index.get("alpha"),))
+        self.assertEqual(index.search("unmatched"), ())
         self.assertFalse(hasattr(index.get("alpha"), "content"))
         self.assertEqual(index.get("alpha").contents(), "Alpha body")
 
@@ -201,7 +218,7 @@ class SkillIndexTests(unittest.TestCase):
         """Allow ASCII punctuation in skill names."""
         self.write_skill("a", "alpha-beta_1", "Name with punctuation", "Body")
         index = SkillIndex(self.skills_dir)
-        self.assertEqual(index._skills["alpha-beta_1"].name, "alpha-beta_1")
+        self.assertEqual(index.skills["alpha-beta_1"].name, "alpha-beta_1")
 
     def test_case_insensitive_duplicate_links_are_rejected(self) -> None:
         """Reject link duplicates that differ only by case within a skill."""

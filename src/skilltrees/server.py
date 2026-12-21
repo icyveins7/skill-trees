@@ -92,7 +92,7 @@ class SkillTreeServer:
 
         return f"{content.rstrip()}{postcontentstring}"
 
-    def search_skills(self, query: str | list[str]) -> list[str]:
+    def search_skills(self, query: str | list[str]) -> list[dict[str, str]] | str:
         """Search skill names and descriptions.
 
         Parameters
@@ -103,10 +103,17 @@ class SkillTreeServer:
 
         Returns
         -------
-        list[str]
-            Matching skill names in alphabetical order.
+        list[dict[str, str]] | str
+            Matching skill names and descriptions ordered alphabetically by
+            name, or a message when no skills match.
         """
-        return self.index.search(query)
+        matches = self.index.search(query)
+        if not matches:
+            return "No matching skills found."
+        return [
+            {"name": skill.name, "description": skill.description}
+            for skill in matches
+        ]
 
     def list_entry_skills(self) -> list[str]:
         """List explicitly selected entry skill names.

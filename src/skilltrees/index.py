@@ -398,6 +398,23 @@ class SkillIndex:
         return self._entry_skills
 
     @property
+    def skills(self) -> dict[str, Skill]:
+        """Return all indexed skills keyed by declared name.
+
+        Returns
+        -------
+        dict[str, Skill]
+            Shallow copy of the indexed skills in discovery order.
+
+        Notes
+        -----
+        A shallow copy is returned so callers cannot mutate the index's
+        internal snapshot out of sync with link validation, case lookups, or
+        entry skills.
+        """
+        return dict(self._skills)
+
+    @property
     def skill_names(self) -> list[str]:
         """Return all skill names in index order.
 
@@ -491,7 +508,7 @@ class SkillIndex:
         skill = self.get(name)
         return tuple(self.get(linked_name) for linked_name in skill.links)
 
-    def search(self, query: str | list[str]) -> list[str]:
+    def search(self, query: str | list[str]) -> tuple[Skill, ...]:
         """Search skill names and descriptions.
 
         Parameters
@@ -502,8 +519,8 @@ class SkillIndex:
 
         Returns
         -------
-        list[str]
-            Matching skill names in alphabetical order.
+        tuple[Skill, ...]
+            Matching skills ordered alphabetically by name.
         """
         queries = [query] if isinstance(query, str) else query
         if not isinstance(queries, list) or any(
@@ -515,10 +532,10 @@ class SkillIndex:
             item.casefold().split() for item in queries if item.strip()
         ]
         if not term_groups:
-            return []
+            return ()
 
-        return [
-            skill.name
+        return tuple(
+            skill
             for skill in sorted(self._skills.values(), key=lambda item: item.name)
             if any(
                 all(
@@ -527,4 +544,4 @@ class SkillIndex:
                 )
                 for terms in term_groups
             )
-        ]
+        )

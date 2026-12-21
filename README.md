@@ -52,7 +52,8 @@ server.mcp.run()
 ```
 
 The server always exposes `read_skill`. Register `search_skills` with
-`allow_search=True`; it returns a list of matching skill names. Its query can
+`allow_search=True`; it returns matching skill names and descriptions, or
+`"No matching skills found."` when nothing matches. Its query can
 be a string (all words must match) or a list of alternative strings (any item
 may match). Entry skills are explicitly selected, not inferred from
 graph structure; set them by name with
