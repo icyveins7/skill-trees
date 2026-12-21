@@ -47,7 +47,7 @@ class SkillIndex:
             raise ValueError(f"Unsupported link mode: {link_mode!r}")
 
         self.skills_dir = Path(skills_dir)
-        self._entry_skills: tuple[str, ...] = ()
+        self._entry_skill_names: tuple[str, ...] = ()
         self._skills: dict[str, Skill] = {}
         self._by_lower: dict[str, str] = {}
         self.reload()
@@ -100,7 +100,7 @@ class SkillIndex:
 
         resolved: list[str] = []
         missing: list[str] = []
-        for name in self._entry_skills:
+        for name in self._entry_skill_names:
             real_name = by_lower.get(Skill._canonical_name(name))
             if real_name is None:
                 missing.append(name)
@@ -115,8 +115,8 @@ class SkillIndex:
         self._skills = skills
         self._by_lower = by_lower
         resolved_tuple = tuple(resolved)
-        if resolved_tuple != self._entry_skills:
-            self._entry_skills = resolved_tuple
+        if resolved_tuple != self._entry_skill_names:
+            self._entry_skill_names = resolved_tuple
 
     @property
     def entry_skills(self) -> tuple[str, ...]:
@@ -133,7 +133,7 @@ class SkillIndex:
         validation. To append a skill, reassign the property:
         ``index.entry_skills = (*index.entry_skills, "skill-name")``.
         """
-        return self._entry_skills
+        return self._entry_skill_names
 
     @property
     def skills(self) -> dict[str, Skill]:
@@ -209,7 +209,7 @@ class SkillIndex:
         if missing:
             raise ValueError(f"Unknown entry skill(s): {', '.join(missing)}")
 
-        self._entry_skills = tuple(resolved)
+        self._entry_skill_names = tuple(resolved)
 
     def get(self, name: str) -> Skill:
         """Return a skill by its name.
