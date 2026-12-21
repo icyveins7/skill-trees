@@ -502,6 +502,34 @@ class SkillIndexTests(unittest.TestCase):
         self.assertEqual(index.get("beta").contents(), "Beta body\n")
         self.assertNotIn("# end", index.get("beta").contents())
 
+    def test_empty_or_omitted_links_normalize_to_empty_tuple(self) -> None:
+        """Accept omitted, null, or blank YAML links as no links."""
+        self.write_raw_skill(
+            "a",
+            "---\nname: alpha\ndescription: Alpha skill\nlinks:\n---\nAlpha body\n",
+        )
+        self.write_raw_skill(
+            "b",
+            "---\nname: beta\ndescription: Beta skill\nlinks: null\n---\nBeta body\n",
+        )
+        self.write_raw_skill(
+            "c",
+            "---\nname: gamma\ndescription: Gamma skill\n---\nGamma body\n",
+        )
+        index = SkillIndex(self.skills_dir)
+        self.assertEqual(index.get("alpha").links, ())
+        self.assertEqual(index.get("beta").links, ())
+        self.assertEqual(index.get("gamma").links, ())
+
+    def test_non_list_links_still_fail_validation(self) -> None:
+        """Reject non-null scalar values for links."""
+        self.write_raw_skill(
+            "a",
+            "---\nname: alpha\ndescription: Alpha skill\nlinks: beta\n---\nBody\n",
+        )
+        with self.assertRaisesRegex(ValueError, "Skill links must be a list"):
+            SkillIndex(self.skills_dir)
+
 
 if __name__ == "__main__":
     unittest.main()

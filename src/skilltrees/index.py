@@ -212,7 +212,10 @@ class Skill:
         """
         name = metadata.get("name")
         description = metadata.get("description")
-        links = metadata.get("links", [])
+        links = metadata.get("links")
+        # YAML parses a blank `links:` key or `links: null` as None rather than [].
+        if links is None:
+            links = []
 
         if not isinstance(name, str) or not name.strip() or name != name.strip():
             raise ValueError(f"Skill name must be a non-empty string in {self.path}")
