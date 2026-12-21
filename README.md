@@ -59,9 +59,9 @@ may match). Entry skills are explicitly selected, not inferred from
 graph structure; pass `entry_skill_names=["investigate"]` to `SkillIndex` or
 set them with `server.index.entry_skill_names = ["investigate"]`. Register the optional
 `list_entry_skills` tool with `expose_entry_skills=True`; it returns the
-configured names. Reading a skill returns its contents followed by the name,
-description, and links of its directly linked skills; it does not return their
-bodies.
+configured names. Reading a skill returns its *own* contents, followed by the name and
+description of each directly linked skill, without exposing the linked skills' bodies or
+further links (by default; can be changed in subclasses).
 
 The default `SkillIndex` link mode is `directed`; cycles and disconnected
 components are allowed. `SkillIndex("./skills", link_mode="undirected")` is

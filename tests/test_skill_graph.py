@@ -281,7 +281,7 @@ class SkillIndexTests(unittest.TestCase):
             SkillIndex(self.skills_dir, link_mode="undirected")
 
     def test_read_skill_appends_only_linked_frontmatter(self) -> None:
-        """Append linked metadata without exposing linked skill bodies."""
+        """Append linked name and description without exposing deeper links or bodies."""
         self.write_skill("a", "alpha", "Alpha skill", "Alpha body", ("beta",))
         self.write_skill("b", "beta", "Beta skill", "Beta body", ("gamma",))
         self.write_skill("c", "gamma", "Gamma skill", "Gamma body")
@@ -292,7 +292,8 @@ class SkillIndexTests(unittest.TestCase):
         self.assertIn("Alpha body", response)
         self.assertIn("name: beta", response)
         self.assertIn("description: Beta skill", response)
-        self.assertIn("- gamma", response)
+        self.assertNotIn("links:", response)
+        self.assertNotIn("gamma", response)
         self.assertNotIn("Beta body", response)
         self.assertNotIn("Gamma skill", response)
         self.assertNotIn("Gamma body", response)
@@ -620,6 +621,14 @@ class SkillIndexTests(unittest.TestCase):
         )
         self.assertEqual(str(alpha), "alpha: Alpha skill (links: beta)")
         self.assertEqual(str(beta), "beta: Beta skill")
+        self.assertEqual(
+            alpha.summary(),
+            {"name": "alpha", "description": "Alpha skill"},
+        )
+        self.assertEqual(
+            alpha.summary(include_links=True),
+            {"name": "alpha", "description": "Alpha skill", "links": ["beta"]},
+        )
 
 
 if __name__ == "__main__":

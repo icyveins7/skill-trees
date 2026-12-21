@@ -294,16 +294,24 @@ class Skill:
         """
         return name.lower()
 
-    def summary(self) -> SkillSummary:
+    def summary(self, include_links: bool = False) -> SkillSummary:
         """Return the discovery metadata for this skill.
+
+        Parameters
+        ----------
+        include_links : bool, default=False
+            Whether to include the skill's outgoing link names.
 
         Returns
         -------
         SkillSummary
-            The skill name, description, and outgoing links.
+            The skill name and description, plus outgoing links when
+            ``include_links`` is true.
         """
-        return {
+        metadata: SkillSummary = {
             "name": self.name,
             "description": self.description,
-            "links": list(self.links),
         }
+        if include_links:
+            metadata["links"] = list(self.links)
+        return metadata
