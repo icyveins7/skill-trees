@@ -7,7 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from skilltrees import SkillIndex, SkillTreeServer
+from skilltrees import Skill, SkillIndex, SkillTreeServer
+from skilltrees.skill import Skill as DirectSkill
 
 
 class SkillIndexTests(unittest.TestCase):
@@ -546,6 +547,22 @@ class SkillIndexTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "Skill links must be a list"):
             SkillIndex(self.skills_dir)
+
+    def test_skill_repr_and_str(self) -> None:
+        """Format readable repr and str outputs for Skill instances."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body", ("beta",))
+        self.write_skill("b", "beta", "Beta skill", "Beta body")
+        index = SkillIndex(self.skills_dir)
+
+        alpha = index.get("alpha")
+        beta = index.get("beta")
+        self.assertIs(Skill, DirectSkill)
+        self.assertEqual(
+            repr(alpha),
+            f"Skill(name='alpha', links=('beta',), path={alpha.path!r})",
+        )
+        self.assertEqual(str(alpha), "alpha: Alpha skill (links: beta)")
+        self.assertEqual(str(beta), "beta: Beta skill")
 
 
 if __name__ == "__main__":

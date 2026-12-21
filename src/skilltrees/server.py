@@ -5,7 +5,8 @@ from __future__ import annotations
 import yaml
 from fastmcp import FastMCP
 
-from skilltrees.index import SkillIndex, SkillSummary
+from skilltrees.index import SkillIndex
+from skilltrees.skill import SkillSummary
 
 
 class SkillTreeServer:
