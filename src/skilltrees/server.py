@@ -78,7 +78,7 @@ class SkillTreeServer:
                 suggestions.append("search for another skill")
             if self._expose_entry_skills and any(
                 entry_name != skill.name
-                for entry_name in self.index.entry_skills
+                for entry_name in self.index.entry_skill_names
             ):
                 suggestions.append("choose another configured entry skill")
             suggestions.append(
@@ -124,7 +124,7 @@ class SkillTreeServer:
         list[str]
             Configured entry skill names.
         """
-        return list(self.index.entry_skills)
+        return list(self.index.entry_skill_names)
 
     @staticmethod
     def _format_summaries(summaries: list[SkillSummary]) -> str:

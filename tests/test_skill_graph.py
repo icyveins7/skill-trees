@@ -89,11 +89,11 @@ class SkillIndexTests(unittest.TestCase):
 
         index = SkillIndex(self.skills_dir)
 
-        self.assertEqual(index.entry_skills, ())
-        index.entry_skills = ["beta", "gamma"]
-        self.assertEqual(index.entry_skills, ("beta", "gamma"))
-        index.entry_skills = [*index.entry_skills, "alpha"]
-        self.assertEqual(index.entry_skills, ("beta", "gamma", "alpha"))
+        self.assertEqual(index.entry_skill_names, ())
+        index.entry_skill_names = ["beta", "gamma"]
+        self.assertEqual(index.entry_skill_names, ("beta", "gamma"))
+        index.entry_skill_names = [*index.entry_skill_names, "alpha"]
+        self.assertEqual(index.entry_skill_names, ("beta", "gamma", "alpha"))
 
     def test_list_entry_skills_returns_name_lists(self) -> None:
         """Return configured entry names and an empty list when unset."""
@@ -103,7 +103,7 @@ class SkillIndexTests(unittest.TestCase):
         server = SkillTreeServer(index, expose_entry_skills=True)
 
         self.assertEqual(server.list_entry_skills(), [])
-        index.entry_skills = ["beta", "alpha"]
+        index.entry_skill_names = ["beta", "alpha"]
         self.assertEqual(server.list_entry_skills(), ["beta", "alpha"])
 
     def test_invalid_entry_skills_are_rejected(self) -> None:
@@ -112,15 +112,15 @@ class SkillIndexTests(unittest.TestCase):
         index = SkillIndex(self.skills_dir)
 
         with self.assertRaisesRegex(ValueError, "Unknown entry skill"):
-            index.entry_skills = ["missing"]
+            index.entry_skill_names = ["missing"]
         with self.assertRaisesRegex(ValueError, "must be unique"):
-            index.entry_skills = ["alpha", "alpha"]
+            index.entry_skill_names = ["alpha", "alpha"]
 
     def test_discovery_tools_are_opt_in(self) -> None:
         """Register search and entry tools only when requested."""
         self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
         index = SkillIndex(self.skills_dir)
-        index.entry_skills = ["alpha"]
+        index.entry_skill_names = ["alpha"]
 
         default_server = SkillTreeServer(index)
         default_tools = asyncio.run(default_server.mcp.list_tools())
@@ -179,7 +179,7 @@ class SkillIndexTests(unittest.TestCase):
 
         index = SkillIndex(self.skills_dir)
 
-        self.assertEqual(index.entry_skills, ())
+        self.assertEqual(index.entry_skill_names, ())
         self.assertEqual(index.search("alpha"), (index.get("alpha"),))
         self.assertEqual(index.search("unmatched"), ())
         self.assertFalse(hasattr(index.get("alpha"), "content"))
@@ -257,7 +257,7 @@ class SkillIndexTests(unittest.TestCase):
         self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
         self.write_skill("b", "beta", "Beta skill", "Beta body")
         index = SkillIndex(self.skills_dir)
-        index.entry_skills = ["alpha", "beta"]
+        index.entry_skill_names = ["alpha", "beta"]
 
         default_response = SkillTreeServer(index).read_skill("alpha")
         self.assertIn("No linked skills are available.", default_response)
@@ -383,7 +383,7 @@ class SkillIndexTests(unittest.TestCase):
         self.write_skill("a", "alpha", "Alpha skill", "Alpha body", ("beta",))
         self.write_skill("b", "beta", "Beta skill", "Beta body")
         index = SkillIndex(self.skills_dir)
-        index.entry_skills = ["alpha"]
+        index.entry_skill_names = ["alpha"]
         path = self.skills_dir / "a" / "SKILL.md"
         path.write_text(
             "---\n"
@@ -399,7 +399,7 @@ class SkillIndexTests(unittest.TestCase):
         self.assertEqual(index.get("alpha").description, "Alpha skill")
         index.reload()
         skill = index.get("alpha")
-        self.assertEqual(index.entry_skills, ("alpha",))
+        self.assertEqual(index.entry_skill_names, ("alpha",))
         self.assertEqual(skill.description, "Alpha revised")
         self.assertEqual(skill.contents(), "Revised body\n")
 
@@ -408,7 +408,7 @@ class SkillIndexTests(unittest.TestCase):
         self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
         self.write_skill("b", "beta", "Beta skill", "Beta body")
         index = SkillIndex(self.skills_dir)
-        index.entry_skills = ["alpha"]
+        index.entry_skill_names = ["alpha"]
         alpha_path = self.skills_dir / "a" / "SKILL.md"
 
         alpha_path.write_text("not a skill file\n", encoding="utf-8")
@@ -429,7 +429,7 @@ class SkillIndexTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "entry skill"):
             index.reload()
         self.assertEqual(index.skill_names, ["alpha", "beta"])
-        self.assertEqual(index.entry_skills, ("alpha",))
+        self.assertEqual(index.entry_skill_names, ("alpha",))
 
     def test_utf8_bom_is_stripped_from_frontmatter(self) -> None:
         """Accept a leading UTF-8 BOM instead of reporting missing frontmatter."""
@@ -480,19 +480,19 @@ class SkillIndexTests(unittest.TestCase):
         self.assertIn("name: beta", response)
         self.assertNotIn("Beta body", response)
 
-        index.entry_skills = ["GAMMA"]
+        index.entry_skill_names = ["GAMMA"]
         self.assertEqual(server.list_entry_skills(), ["gamma"])
         alone = server.read_skill("GAMMA")
         self.assertNotIn("choose another configured entry skill", alone)
 
         with self.assertRaisesRegex(ValueError, "must be unique"):
-            index.entry_skills = ["alpha", "ALPHA"]
+            index.entry_skill_names = ["alpha", "ALPHA"]
 
     def test_case_only_rename_is_stale_until_reload(self) -> None:
         """Treat a case-only rename as a snapshot change, then keep the new name."""
         self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
         index = SkillIndex(self.skills_dir)
-        index.entry_skills = ["alpha"]
+        index.entry_skill_names = ["alpha"]
         path = self.skills_dir / "a" / "SKILL.md"
         path.write_text(
             path.read_text(encoding="utf-8").replace("name: alpha", "name: Alpha"),
@@ -502,7 +502,7 @@ class SkillIndexTests(unittest.TestCase):
             index.get("alpha").contents()
         index.reload()
         self.assertEqual(index.get("ALPHA").name, "Alpha")
-        self.assertEqual(index.entry_skills, ("Alpha",))
+        self.assertEqual(index.entry_skill_names, ("Alpha",))
         self.assertEqual(index.get("Alpha").contents(), "Alpha body")
 
     def test_column_zero_end_marker_closes_frontmatter(self) -> None:

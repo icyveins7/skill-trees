@@ -119,7 +119,7 @@ class SkillIndex:
             self._entry_skill_names = resolved_tuple
 
     @property
-    def entry_skills(self) -> tuple[str, ...]:
+    def entry_skill_names(self) -> tuple[str, ...]:
         """Return explicitly selected entry skill names.
 
         Returns
@@ -131,7 +131,7 @@ class SkillIndex:
         -----
         The returned tuple is immutable so updates always run through setter
         validation. To append a skill, reassign the property:
-        ``index.entry_skills = (*index.entry_skills, "skill-name")``.
+        ``index.entry_skill_names = (*index.entry_skill_names, "skill-name")``.
         """
         return self._entry_skill_names
 
@@ -169,8 +169,8 @@ class SkillIndex:
         """
         return list(self._skills)
 
-    @entry_skills.setter
-    def entry_skills(self, names: Iterable[str]) -> None:
+    @entry_skill_names.setter
+    def entry_skill_names(self, names: Iterable[str]) -> None:
         """Set entry skills by name.
 
         Parameters
@@ -186,7 +186,8 @@ class SkillIndex:
         Notes
         -----
         To append to the existing entry skills, reassign with the current
-        tuple unpacked: ``index.entry_skills = (*index.entry_skills, "skill-name")``.
+        tuple unpacked:
+        ``index.entry_skill_names = (*index.entry_skill_names, "skill-name")``.
         """
         if isinstance(names, str):
             raise ValueError("Entry skills must be an iterable of names, not a string")

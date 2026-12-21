@@ -57,7 +57,7 @@ The server always exposes `read_skill`. Register `search_skills` with
 be a string (all words must match) or a list of alternative strings (any item
 may match). Entry skills are explicitly selected, not inferred from
 graph structure; set them by name with
-`server.index.entry_skills = ["investigate"]`. Register the optional
+`server.index.entry_skill_names = ["investigate"]`. Register the optional
 `list_entry_skills` tool with `expose_entry_skills=True`; it returns the
 configured names. Reading a skill returns its contents followed by the name,
 description, and links of its directly linked skills; it does not return their
