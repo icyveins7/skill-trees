@@ -306,7 +306,7 @@ class SkillIndex:
             raise ValueError(f"Unsupported link mode: {link_mode!r}")
 
         self.skills_dir = Path(skills_dir)
-        self._entry_skills: list[str] = []
+        self._entry_skills: tuple[str, ...] = ()
         self._skills: dict[str, Skill] = {}
         self._by_lower: dict[str, str] = {}
         self.reload()
@@ -373,17 +373,24 @@ class SkillIndex:
 
         self._skills = skills
         self._by_lower = by_lower
-        if resolved != self._entry_skills:
-            self._entry_skills = resolved
+        resolved_tuple = tuple(resolved)
+        if resolved_tuple != self._entry_skills:
+            self._entry_skills = resolved_tuple
 
     @property
-    def entry_skills(self) -> list[str]:
+    def entry_skills(self) -> tuple[str, ...]:
         """Return explicitly selected entry skill names.
 
         Returns
         -------
-        list[str]
+        tuple[str, ...]
             Entry skill names in selection order.
+
+        Notes
+        -----
+        The returned tuple is immutable so updates always run through setter
+        validation. To append a skill, reassign the property:
+        ``index.entry_skills = (*index.entry_skills, "skill-name")``.
         """
         return self._entry_skills
 
@@ -411,6 +418,11 @@ class SkillIndex:
         ------
         ValueError
             If a name is invalid, duplicated, or not in the index.
+
+        Notes
+        -----
+        To append to the existing entry skills, reassign with the current
+        tuple unpacked: ``index.entry_skills = (*index.entry_skills, "skill-name")``.
         """
         if isinstance(names, str):
             raise ValueError("Entry skills must be an iterable of names, not a string")
@@ -433,7 +445,7 @@ class SkillIndex:
         if missing:
             raise ValueError(f"Unknown entry skill(s): {', '.join(missing)}")
 
-        self._entry_skills = resolved
+        self._entry_skills = tuple(resolved)
 
     def get(self, name: str) -> Skill:
         """Return a skill by its name.

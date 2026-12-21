@@ -88,11 +88,11 @@ class SkillIndexTests(unittest.TestCase):
 
         index = SkillIndex(self.skills_dir)
 
-        self.assertEqual(index.entry_skills, [])
+        self.assertEqual(index.entry_skills, ())
         index.entry_skills = ["beta", "gamma"]
-        self.assertEqual(index.entry_skills, ["beta", "gamma"])
-        index.entry_skills.append("alpha")
-        self.assertEqual(index.entry_skills, ["beta", "gamma", "alpha"])
+        self.assertEqual(index.entry_skills, ("beta", "gamma"))
+        index.entry_skills = [*index.entry_skills, "alpha"]
+        self.assertEqual(index.entry_skills, ("beta", "gamma", "alpha"))
 
     def test_list_entry_skills_returns_name_lists(self) -> None:
         """Return configured entry names and an empty list when unset."""
@@ -162,7 +162,7 @@ class SkillIndexTests(unittest.TestCase):
 
         index = SkillIndex(self.skills_dir)
 
-        self.assertEqual(index.entry_skills, [])
+        self.assertEqual(index.entry_skills, ())
         self.assertEqual(index.search("alpha"), ["alpha"])
         self.assertFalse(hasattr(index.get("alpha"), "content"))
         self.assertEqual(index.get("alpha").contents(), "Alpha body")
@@ -381,7 +381,7 @@ class SkillIndexTests(unittest.TestCase):
         self.assertEqual(index.get("alpha").description, "Alpha skill")
         index.reload()
         skill = index.get("alpha")
-        self.assertEqual(index.entry_skills, ["alpha"])
+        self.assertEqual(index.entry_skills, ("alpha",))
         self.assertEqual(skill.description, "Alpha revised")
         self.assertEqual(skill.contents(), "Revised body\n")
 
@@ -411,7 +411,7 @@ class SkillIndexTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "entry skill"):
             index.reload()
         self.assertEqual(index.skill_names, ["alpha", "beta"])
-        self.assertEqual(index.entry_skills, ["alpha"])
+        self.assertEqual(index.entry_skills, ("alpha",))
 
     def test_utf8_bom_is_stripped_from_frontmatter(self) -> None:
         """Accept a leading UTF-8 BOM instead of reporting missing frontmatter."""
@@ -484,7 +484,7 @@ class SkillIndexTests(unittest.TestCase):
             index.get("alpha").contents()
         index.reload()
         self.assertEqual(index.get("ALPHA").name, "Alpha")
-        self.assertEqual(index.entry_skills, ["Alpha"])
+        self.assertEqual(index.entry_skills, ("Alpha",))
         self.assertEqual(index.get("Alpha").contents(), "Alpha body")
 
     def test_column_zero_end_marker_closes_frontmatter(self) -> None:

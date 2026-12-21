@@ -116,7 +116,7 @@ class SkillTreeServer:
         list[str]
             Configured entry skill names.
         """
-        return self.index.entry_skills
+        return list(self.index.entry_skills)
 
     @staticmethod
     def _format_summaries(summaries: list[SkillSummary]) -> str:
