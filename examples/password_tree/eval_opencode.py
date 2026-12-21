@@ -1,0 +1,584 @@
+"""Run isolated single-shot OpenCode CLI trials against freshly generated trees."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import random
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+from generate import build_tree
+
+BASE_DIR = Path(__file__).resolve().parent
+REPO_ROOT = BASE_DIR.parent.parent
+SERVER_PATH = BASE_DIR / "server.py"
+FAILURES_DIR = BASE_DIR / "failures"
+DEFAULT_MODEL = "opencode/gpt-6-luna#none"
+
+
+def _opencode_env(config_dir: Path) -> dict[str, str]:
+    """Return an environment that isolates OpenCode from user config.
+
+    Parameters
+    ----------
+    config_dir : Path
+        Empty directory used as ``OPENCODE_CONFIG_DIR``.
+
+    Returns
+    -------
+    dict[str, str]
+        Process environment for isolated ``opencode`` commands.
+    """
+    env = os.environ.copy()
+    env["OPENCODE_CONFIG_DIR"] = str(config_dir)
+    env["OPENCODE_DISABLE_AUTOUPDATE"] = "1"
+    env["OPENCODE_DISABLE_CLAUDE_CODE_PROMPT"] = "1"
+    env["OPENCODE_DISABLE_CLAUDE_CODE_SKILLS"] = "1"
+    return env
+
+
+def _discover_mcp_names(cwd: Path, env: dict[str, str]) -> list[str]:
+    """Return MCP server names visible from the isolated OpenCode config.
+
+    Parameters
+    ----------
+    cwd : Path
+        Working directory from which ``opencode debug config`` is invoked.
+    env : dict[str, str]
+        Isolated OpenCode environment.
+
+    Returns
+    -------
+    list[str]
+        Configured MCP server names.
+    """
+    proc = subprocess.run(
+        ["opencode", "debug", "config", "--standalone"],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    names: list[str] = []
+    try:
+        sources = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return names
+    if not isinstance(sources, list):
+        return names
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        info = source.get("info")
+        if not isinstance(info, dict):
+            continue
+        mcp = info.get("mcp")
+        servers = mcp.get("servers") if isinstance(mcp, dict) else None
+        if isinstance(servers, dict):
+            names.extend(str(name) for name in servers)
+    return names
+
+
+def _format_route_prompt(route: str) -> str:
+    """Build the single-shot prompt for a 5-step A/B route.
+
+    Parameters
+    ----------
+    route : str
+        Route string such as ``"ABBAB"``.
+
+    Returns
+    -------
+    str
+        Prompt instructing the model to traverse the route via MCP.
+    """
+    dashed = "-".join(route)
+    return (
+        "Use the clue_tree MCP tools to check the entry skills, follow route "
+        f"{dashed} one step at a time, and return only the final 5-word sequence."
+    )
+
+
+def _parse_json_events(stdout: str) -> list[dict[str, object]]:
+    """Parse newline-delimited JSON events from ``opencode run --format json``.
+
+    Parameters
+    ----------
+    stdout : str
+        Captured OpenCode stdout.
+
+    Returns
+    -------
+    list[dict[str, object]]
+        Parsed event objects, skipping non-JSON lines.
+    """
+    events: list[dict[str, object]] = []
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(event, dict):
+            events.append(event)
+    return events
+
+
+def _extract_agent_response(events: list[dict[str, object]]) -> str:
+    """Extract the final assistant text from OpenCode JSON events.
+
+    Parameters
+    ----------
+    events : list[dict[str, object]]
+        Parsed ``--format json`` events.
+
+    Returns
+    -------
+    str
+        Last non-empty assistant text, or an empty string if absent.
+    """
+    texts: dict[str, str] = {}
+    order: list[str] = []
+    for event in events:
+        if event.get("type") != "text":
+            continue
+        part = event.get("part")
+        if not isinstance(part, dict):
+            continue
+        message_id = str(part.get("messageID") or "")
+        chunk = part.get("text")
+        if not isinstance(chunk, str):
+            continue
+        if message_id not in texts:
+            order.append(message_id)
+            texts[message_id] = ""
+        texts[message_id] += chunk
+    for message_id in reversed(order):
+        text = texts[message_id].strip()
+        if text:
+            return text
+    return ""
+
+
+def _session_id(events: list[dict[str, object]]) -> str:
+    """Return the session ID from the first JSON event that includes one.
+
+    Parameters
+    ----------
+    events : list[dict[str, object]]
+        Parsed ``--format json`` events.
+
+    Returns
+    -------
+    str
+        Session ID, or an empty string if none is present.
+    """
+    for event in events:
+        session_id = event.get("sessionID")
+        if isinstance(session_id, str) and session_id:
+            return session_id
+    return ""
+
+
+def _export_session(
+    session_id: str,
+    cwd: Path,
+    env: dict[str, str],
+    session_path: Path,
+) -> dict[str, object]:
+    """Export an OpenCode session to ``session_path`` and return the parsed JSON.
+
+    Parameters
+    ----------
+    session_id : str
+        Session ID emitted by ``opencode run``.
+    cwd : Path
+        Trial workspace directory.
+    env : dict[str, str]
+        Isolated OpenCode environment.
+    session_path : Path
+        Destination path for the exported session JSON.
+
+    Returns
+    -------
+    dict[str, object]
+        Parsed export object, or an empty dict if export failed.
+    """
+    if not session_id:
+        return {}
+    proc = subprocess.run(
+        ["opencode", "session", "export", session_id, "--standalone"],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return {}
+    session_path.write_text(proc.stdout, encoding="utf-8")
+    try:
+        data = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_failure(
+    trial: int,
+    route: str,
+    seed: int,
+    expected_passphrase: str,
+    actual_passphrase: str,
+    expected_path: list[str],
+    actual_path: list[str],
+    stdout: str,
+    stderr: str,
+    session_path: Path,
+    trace_path: Path,
+    manifest_path: Path,
+) -> Path:
+    """Persist artifacts from a failed trial for post-mortem inspection.
+
+    Parameters
+    ----------
+    trial : int
+        1-based trial number.
+    route : str
+        Target route code (e.g. ``"ABBAB"``).
+    seed : int
+        Random seed used to generate the trial's skill tree.
+    expected_passphrase : str
+        Expected 5-word passphrase.
+    actual_passphrase : str
+        Normalized response emitted by the model.
+    expected_path : list[str]
+        Expected ordered skill names for ``route``.
+    actual_path : list[str]
+        Ordered skill names passed to ``read_skill``.
+    stdout : str
+        Captured ``opencode`` stdout.
+    stderr : str
+        Captured ``opencode`` stderr.
+    session_path : Path
+        Exported OpenCode ``session.json`` path.
+    trace_path : Path
+        Server-side ``trace.jsonl`` path.
+    manifest_path : Path
+        Generated ``manifest.json`` path.
+
+    Returns
+    -------
+    Path
+        Directory containing the saved failure artifacts.
+    """
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    dest = FAILURES_DIR / f"{stamp}_trial{trial}_{route}_seed{seed}"
+    dest.mkdir(parents=True, exist_ok=True)
+
+    for src in (session_path, trace_path, manifest_path):
+        if src.exists():
+            shutil.copy2(src, dest / src.name)
+
+    summary = {
+        "trial": trial,
+        "route": route,
+        "seed": seed,
+        "expected_passphrase": expected_passphrase,
+        "actual_passphrase": actual_passphrase,
+        "expected_path": expected_path,
+        "actual_path": actual_path,
+        "stdout": stdout,
+        "stderr": stderr,
+    }
+    (dest / "failure.json").write_text(
+        json.dumps(summary, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return dest
+
+
+def _print_session(session_data: dict[str, object], include_system: bool) -> None:
+    """Print an exported OpenCode session transcript.
+
+    Parameters
+    ----------
+    session_data : dict[str, object]
+        Parsed ``opencode session export`` object.
+    include_system : bool
+        Whether to include non-user, non-assistant messages.
+    """
+    messages = session_data.get("messages")
+    if not isinstance(messages, list):
+        return
+    print("\n--- OpenCode Session ---", flush=True)
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        kind = str(message.get("type") or "?")
+        if kind not in {"user", "assistant"} and not include_system:
+            continue
+        if kind == "user":
+            print(f"[user] {message.get('text') or ''}".rstrip())
+            continue
+        if kind != "assistant":
+            print(f"[{kind}] {message.get('text') or message.get('error') or ''}".rstrip())
+            continue
+        content = message.get("content")
+        if not isinstance(content, list):
+            print(f"[assistant] {message.get('text') or ''}".rstrip())
+            continue
+        for item in content:
+            if not isinstance(item, dict):
+                continue
+            item_type = item.get("type")
+            if item_type == "text":
+                print(f"[assistant] {item.get('text') or ''}".rstrip())
+            elif item_type == "reasoning":
+                print(f"  thinking: {item.get('text') or ''}")
+            elif item_type == "tool":
+                state = item.get("state") if isinstance(item.get("state"), dict) else {}
+                print(
+                    f"  tool: {item.get('name')} "
+                    f"args={state.get('input') if isinstance(state, dict) else None}"
+                )
+                if isinstance(state, dict) and state.get("status") == "completed":
+                    print(f"  result: {state.get('output') or state.get('content')}")
+
+
+def run_trial(
+    trial: int,
+    model: str,
+    route: str,
+    seed: int,
+    show_session: bool = False,
+    include_system: bool = False,
+) -> bool:
+    """Run one isolated trial with a freshly generated tree and judge it.
+
+    Parameters
+    ----------
+    trial : int
+        1-based trial index.
+    model : str
+        OpenCode model selector in ``provider/model#variant`` form.
+    route : str
+        5-character route consisting of ``'A'`` and ``'B'``.
+    seed : int
+        Seed used to generate unique skill names and shuffled words.
+    show_session : bool, default=False
+        Whether to print the exported OpenCode session transcript.
+    include_system : bool, default=False
+        Whether to include non-chat messages when printing the session.
+
+    Returns
+    -------
+    bool
+        True if both the passphrase and exact 5-step read path match.
+    """
+    with tempfile.TemporaryDirectory(prefix="skill-tree-eval-") as tmp:
+        workdir = Path(tmp)
+        subprocess.run(["git", "init", "-q"], cwd=workdir, check=True)
+
+        skills_dir = workdir / "skills"
+        manifest_path = workdir / "manifest.json"
+        trace_path = workdir / "trace.jsonl"
+        session_path = workdir / "session.json"
+        config_dir = workdir / "opencode-config"
+        config_dir.mkdir()
+        env = _opencode_env(config_dir)
+
+        build_tree(skills_dir, manifest_path=manifest_path, seed=seed)
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        expected_passphrase = manifest["passphrases"][route]
+        expected_path = manifest["routes"][route]
+
+        existing_mcps = _discover_mcp_names(workdir, env)
+        mcp_servers: dict[str, object] = {
+            name: {
+                "type": "local",
+                "command": ["true"],
+                "disabled": True,
+            }
+            for name in existing_mcps
+            if name != "clue_tree"
+        }
+        mcp_servers["clue_tree"] = {
+            "type": "local",
+            "command": [sys.executable, str(SERVER_PATH)],
+            "environment": {
+                "PYTHONPATH": str(REPO_ROOT / "src"),
+                "PASSWORD_TREE_SKILLS_DIR": str(skills_dir),
+                "PASSWORD_TREE_TRACE_PATH": str(trace_path),
+            },
+            "codemode": False,
+            "protocol": "legacy",
+        }
+        config = {
+            "$schema": "https://opencode.ai/config.json",
+            "mcp": {"servers": mcp_servers},
+            "permissions": [
+                {"action": "*", "resource": "*", "effect": "deny"},
+                {"action": "clue_tree_*", "resource": "*", "effect": "allow"},
+            ],
+            "policies": [
+                {"action": "mcp.use", "resource": "*", "effect": "deny"},
+                {"action": "mcp.use", "resource": "clue_tree", "effect": "allow"},
+                {"action": "skill.use", "resource": "*", "effect": "deny"},
+            ],
+        }
+        (workdir / "opencode.json").write_text(
+            json.dumps(config, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+        prompt = _format_route_prompt(route)
+        proc = subprocess.run(
+            [
+                "opencode",
+                "run",
+                "--standalone",
+                "--auto",
+                "--model",
+                model,
+                "--format",
+                "json",
+                prompt,
+            ],
+            cwd=workdir,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        events = _parse_json_events(proc.stdout)
+        session_data = _export_session(
+            _session_id(events),
+            workdir,
+            env,
+            session_path,
+        )
+        actual_raw = _extract_agent_response(events) or proc.stdout
+        actual_passphrase = " ".join(actual_raw.split()).lower()
+
+        trace_events = (
+            [
+                json.loads(line)
+                for line in trace_path.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            if trace_path.exists()
+            else []
+        )
+        actual_path = [
+            str(event["name"])
+            for event in trace_events
+            if event.get("tool") == "read_skill"
+        ]
+
+        passphrase_ok = actual_passphrase == expected_passphrase.lower()
+        exact_path_ok = actual_path == expected_path
+        passed = proc.returncode == 0 and passphrase_ok and exact_path_ok
+        status = "PASS" if passed else "FAIL"
+
+        print(
+            f"[trial {trial}] {status} route={route} seed={seed} "
+            f"passphrase_ok={passphrase_ok} exact_path_ok={exact_path_ok}",
+            flush=True,
+        )
+        if not passed:
+            print(f"  expected_passphrase: {expected_passphrase}")
+            print(f"  actual_passphrase:   {actual_passphrase}")
+            print(f"  expected_path:       {expected_path}")
+            print(f"  actual_path:         {actual_path}")
+            saved_dir = _save_failure(
+                trial=trial,
+                route=route,
+                seed=seed,
+                expected_passphrase=expected_passphrase,
+                actual_passphrase=actual_passphrase,
+                expected_path=expected_path,
+                actual_path=actual_path,
+                stdout=proc.stdout,
+                stderr=proc.stderr,
+                session_path=session_path,
+                trace_path=trace_path,
+                manifest_path=manifest_path,
+            )
+            print(f"  saved failure artifacts to: {saved_dir}", flush=True)
+
+        if show_session:
+            _print_session(session_data, include_system)
+
+        return passed
+
+
+def main() -> None:
+    """Parse arguments and run one or more isolated evaluation trials."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--model",
+        default=DEFAULT_MODEL,
+        help="OpenCode model selector (provider/model#variant).",
+    )
+    parser.add_argument(
+        "--trials",
+        type=int,
+        default=1,
+        help="Number of freshly generated trials to run.",
+    )
+    parser.add_argument(
+        "--route",
+        default=None,
+        help="Fixed 5-step A/B route (e.g. ABBAB). Defaults to random per trial.",
+    )
+    parser.add_argument(
+        "--show-session",
+        action="store_true",
+        help="Print the exported OpenCode session transcript after each trial.",
+    )
+    parser.add_argument(
+        "--include-system",
+        action="store_true",
+        help="Include non-chat messages when --show-session is set.",
+    )
+    args = parser.parse_args()
+
+    if args.route is not None:
+        normalized_route = args.route.strip().upper()
+        if len(normalized_route) != 5 or any(ch not in "AB" for ch in normalized_route):
+            raise SystemExit("--route must be 5 characters of A/B (e.g. ABBAB).")
+    else:
+        normalized_route = None
+
+    passed_count = 0
+    for trial in range(1, args.trials + 1):
+        route = normalized_route or "".join(random.choice("AB") for _ in range(5))
+        seed = secrets.randbelow(1_000_000_000)
+        if run_trial(
+            trial=trial,
+            model=args.model,
+            route=route,
+            seed=seed,
+            show_session=args.show_session,
+            include_system=args.include_system,
+        ):
+            passed_count += 1
+
+    print(f"\nScore: {passed_count}/{args.trials} passed")
+    raise SystemExit(0 if passed_count == args.trials else 1)
+
+
+if __name__ == "__main__":
+    main()
