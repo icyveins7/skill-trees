@@ -6,6 +6,9 @@ import asyncio
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
+
+from fastmcp.exceptions import ToolError
 
 from skilltrees import Skill, SkillIndex, SkillTreeServer
 from skilltrees.skill import Skill as DirectSkill
@@ -81,6 +84,31 @@ class SkillIndexTests(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return path
 
+    def call_tool(
+        self,
+        server: SkillTreeServer,
+        tool_name: str,
+        arguments: dict[str, Any] | None = None,
+    ) -> Any:
+        """Invoke an MCP tool through FastMCP and return its result.
+
+        Parameters
+        ----------
+        server : SkillTreeServer
+            Server exposing the FastMCP instance.
+        tool_name : str
+            Registered MCP tool name.
+        arguments : dict[str, Any] | None, default=None
+            Tool arguments passed to FastMCP.
+
+        Returns
+        -------
+        Any
+            Structured tool result returned by FastMCP.
+        """
+        result = asyncio.run(server.mcp.call_tool(tool_name, arguments or {}))
+        return result.structured_content["result"]
+
     def test_entry_skills_are_explicit_and_may_be_middle_nodes(self) -> None:
         """Allow users to choose entry skills independent of graph topology."""
         self.write_skill("a", "alpha", "Alpha root", "Alpha body", ("beta",))
@@ -102,9 +130,12 @@ class SkillIndexTests(unittest.TestCase):
         index = SkillIndex(self.skills_dir)
         server = SkillTreeServer(index, expose_entry_skills=True)
 
-        self.assertEqual(server.list_entry_skills(), [])
+        self.assertEqual(self.call_tool(server, "list_entry_skills"), [])
         index.entry_skill_names = ["beta", "alpha"]
-        self.assertEqual(server.list_entry_skills(), ["beta", "alpha"])
+        self.assertEqual(
+            self.call_tool(server, "list_entry_skills"),
+            ["beta", "alpha"],
+        )
 
     def test_invalid_entry_skills_are_rejected(self) -> None:
         """Reject entry names that are missing or duplicated."""
@@ -170,20 +201,21 @@ class SkillIndexTests(unittest.TestCase):
         server = SkillTreeServer(SkillIndex(self.skills_dir), allow_search=True)
 
         self.assertEqual(
-            server.search_skills("alpha"),
+            self.call_tool(server, "search_skills", {"query": "alpha"}),
             [{"name": "alpha", "description": "Alpha skill"}],
         )
         self.assertEqual(
-            server.search_skills(["alpha", "beta"]),
+            self.call_tool(server, "search_skills", {"query": ["alpha", "beta"]}),
             [
                 {"name": "alpha", "description": "Alpha skill"},
                 {"name": "beta", "description": "Beta skill"},
             ],
         )
-        self.assertEqual(
-            server.search_skills("unmatched"),
-            "No matching skills found.",
+        miss = asyncio.run(
+            server.mcp.call_tool("search_skills", {"query": "unmatched"})
         )
+        self.assertEqual(miss.content[0].text, "No matching skills found.")
+        self.assertEqual(miss.structured_content["result"], "No matching skills found.")
 
     def test_cycles_are_allowed_and_searchable(self) -> None:
         """Allow directed cycles without inventing an entry point."""
@@ -255,7 +287,7 @@ class SkillIndexTests(unittest.TestCase):
         self.write_skill("c", "gamma", "Gamma skill", "Gamma body")
         server = SkillTreeServer(SkillIndex(self.skills_dir))
 
-        response = server.read_skill("alpha")
+        response = self.call_tool(server, "read_skill", {"name": "alpha"})
 
         self.assertIn("Alpha body", response)
         self.assertIn("name: beta", response)
@@ -265,6 +297,9 @@ class SkillIndexTests(unittest.TestCase):
         self.assertNotIn("Gamma skill", response)
         self.assertNotIn("Gamma body", response)
 
+        with self.assertRaisesRegex(ToolError, "No skill named"):
+            self.call_tool(server, "read_skill", {"name": "missing"})
+
     def test_read_skill_without_links_suggests_available_paths(self) -> None:
         """Recommend only discovery tools exposed by the server."""
         self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
@@ -272,7 +307,11 @@ class SkillIndexTests(unittest.TestCase):
         index = SkillIndex(self.skills_dir)
         index.entry_skill_names = ["alpha", "beta"]
 
-        default_response = SkillTreeServer(index).read_skill("alpha")
+        default_response = self.call_tool(
+            SkillTreeServer(index),
+            "read_skill",
+            {"name": "alpha"},
+        )
         self.assertIn("No linked skills are available.", default_response)
         self.assertNotIn("Linked skills", default_response)
         self.assertNotIn("search for another skill", default_response)
@@ -287,7 +326,11 @@ class SkillIndexTests(unittest.TestCase):
             allow_search=True,
             expose_entry_skills=True,
         )
-        configured_response = configured_server.read_skill("alpha")
+        configured_response = self.call_tool(
+            configured_server,
+            "read_skill",
+            {"name": "alpha"},
+        )
         self.assertIn("search for another skill", configured_response)
         self.assertIn("choose another configured entry skill", configured_response)
 
@@ -320,6 +363,7 @@ class SkillIndexTests(unittest.TestCase):
 
         self.assertIn("custom_tool", tool_names)
         self.assertIn("read_skill", tool_names)
+        self.assertEqual(self.call_tool(server, "custom_tool"), "custom")
 
     def test_body_reread_ignores_frontmatter_length_changes(self) -> None:
         """Return the current body when frontmatter grows or shrinks."""
@@ -337,7 +381,7 @@ class SkillIndexTests(unittest.TestCase):
             "Updated body\n",
             encoding="utf-8",
         )
-        response = server.read_skill("alpha")
+        response = self.call_tool(server, "read_skill", {"name": "alpha"})
         self.assertTrue(response.startswith("Updated body"))
         self.assertNotIn("---", response)
         self.assertNotIn("longer description", response)
@@ -382,8 +426,8 @@ class SkillIndexTests(unittest.TestCase):
         self.assertEqual(index.get("alpha").description, "Alpha skill")
 
         path.write_text(original.replace("name: alpha", "name: omega"), encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "index is stale"):
-            server.read_skill("alpha")
+        with self.assertRaisesRegex(ToolError, "index is stale"):
+            self.call_tool(server, "read_skill", {"name": "alpha"})
         self.assertEqual(index.get("alpha").name, "alpha")
 
         path.write_text(original.replace("  - beta", "  - gamma"), encoding="utf-8")
@@ -488,14 +532,14 @@ class SkillIndexTests(unittest.TestCase):
             tuple(skill.name for skill in index.linked_skills("AlPhA")),
             ("beta",),
         )
-        response = server.read_skill("ALPHA")
+        response = self.call_tool(server, "read_skill", {"name": "ALPHA"})
         self.assertIn("Alpha body", response)
         self.assertIn("name: beta", response)
         self.assertNotIn("Beta body", response)
 
         index.entry_skill_names = ["GAMMA"]
-        self.assertEqual(server.list_entry_skills(), ["gamma"])
-        alone = server.read_skill("GAMMA")
+        self.assertEqual(self.call_tool(server, "list_entry_skills"), ["gamma"])
+        alone = self.call_tool(server, "read_skill", {"name": "GAMMA"})
         self.assertNotIn("choose another configured entry skill", alone)
 
         with self.assertRaisesRegex(ValueError, "must be unique"):
