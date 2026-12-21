@@ -86,7 +86,19 @@ class Skill:
 
     @property
     def links(self) -> tuple[str, ...]:
-        """Return the skill's directed links."""
+        """Return the names of skills directly linked from this skill.
+
+        Returns
+        -------
+        tuple[str, ...]
+            Declared target skill names in order (strings only, not
+            :class:`Skill` objects).
+
+        Notes
+        -----
+        To resolve these names to :class:`Skill` objects, use
+        :meth:`skilltrees.index.SkillIndex.linked_skills`.
+        """
         return self._links
 
     @property
