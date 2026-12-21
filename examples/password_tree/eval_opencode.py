@@ -11,16 +11,19 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
 from generate import build_tree
+from prompt import format_route_prompt
 
 BASE_DIR = Path(__file__).resolve().parent
 REPO_ROOT = BASE_DIR.parent.parent
 SERVER_PATH = BASE_DIR / "server.py"
 FAILURES_DIR = BASE_DIR / "failures"
-DEFAULT_MODEL = "opencode/gpt-6-luna#none"
+LLAMA_MODELS_URL = "http://localhost:8989/v1/models"
 
 
 def _opencode_env(config_dir: Path) -> dict[str, str]:
@@ -42,6 +45,118 @@ def _opencode_env(config_dir: Path) -> dict[str, str]:
     env["OPENCODE_DISABLE_CLAUDE_CODE_PROMPT"] = "1"
     env["OPENCODE_DISABLE_CLAUDE_CODE_SKILLS"] = "1"
     return env
+
+
+def _user_opencode_config_paths() -> list[Path]:
+    """Return candidate user OpenCode config files.
+
+    Returns
+    -------
+    list[Path]
+        ``opencode.jsonc`` then ``opencode.json`` under the user config dir.
+    """
+    config_home = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    config_dir = config_home / "opencode"
+    return [config_dir / "opencode.jsonc", config_dir / "opencode.json"]
+
+
+def _load_user_providers() -> dict[str, object]:
+    """Load provider definitions from the user's OpenCode config.
+
+    Returns
+    -------
+    dict[str, object]
+        Provider map copied into each isolated trial config.
+
+    Raises
+    ------
+    SystemExit
+        If no readable provider config is found.
+    """
+    for path in _user_opencode_config_paths():
+        if not path.is_file():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise SystemExit(f"Could not parse OpenCode config {path}: {exc}") from exc
+        if not isinstance(data, dict):
+            continue
+        providers = data.get("provider", data.get("providers"))
+        if isinstance(providers, dict) and providers:
+            return providers
+    searched = ", ".join(str(path) for path in _user_opencode_config_paths())
+    raise SystemExit(f"No OpenCode providers found in: {searched}")
+
+
+def _loaded_llama_model_id() -> str:
+    """Return the model ID currently served by the local llama.cpp server.
+
+    Returns
+    -------
+    str
+        Loaded model ID reported by ``/v1/models``.
+
+    Raises
+    ------
+    SystemExit
+        If the local server is unreachable or reports no model.
+    """
+    try:
+        with urllib.request.urlopen(LLAMA_MODELS_URL, timeout=5) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except (OSError, urllib.error.URLError, json.JSONDecodeError) as exc:
+        raise SystemExit(
+            f"Could not query local llama.cpp server at {LLAMA_MODELS_URL}: {exc}"
+        ) from exc
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, list) or not data or not isinstance(data[0], dict):
+        raise SystemExit(f"No model loaded at {LLAMA_MODELS_URL}")
+    model_id = data[0].get("id")
+    if not isinstance(model_id, str) or not model_id:
+        raise SystemExit(f"No model loaded at {LLAMA_MODELS_URL}")
+    return model_id
+
+
+def _resolve_local_model(providers: dict[str, object]) -> str:
+    """Map the loaded llama.cpp model to an OpenCode ``provider/model`` selector.
+
+    Parameters
+    ----------
+    providers : dict[str, object]
+        Provider map from the user's OpenCode config.
+
+    Returns
+    -------
+    str
+        OpenCode model selector for the currently loaded local model.
+
+    Raises
+    ------
+    SystemExit
+        If the loaded model does not match exactly one configured model.
+    """
+    loaded = _loaded_llama_model_id()
+    matches: list[str] = []
+    for provider_id, provider in providers.items():
+        if not isinstance(provider, dict):
+            continue
+        models = provider.get("models")
+        if not isinstance(models, dict):
+            continue
+        for model_id, info in models.items():
+            names = {str(model_id), str(model_id).rsplit("/", 1)[-1]}
+            if isinstance(info, dict) and isinstance(info.get("name"), str):
+                names.add(info["name"])
+            if loaded in names:
+                matches.append(f"{provider_id}/{model_id}")
+    if len(matches) == 1:
+        return matches[0]
+    configured = ", ".join(matches) if matches else "none"
+    raise SystemExit(
+        f"Loaded llama.cpp model {loaded!r} matched {len(matches)} OpenCode "
+        f"models ({configured}). Pass --model explicitly."
+    )
 
 
 def _discover_mcp_names(cwd: Path, env: dict[str, str]) -> list[str]:
@@ -87,24 +202,20 @@ def _discover_mcp_names(cwd: Path, env: dict[str, str]) -> list[str]:
     return names
 
 
-def _format_route_prompt(route: str) -> str:
-    """Build the single-shot prompt for a 5-step A/B route.
+def _normalize_passphrase(text: str) -> str:
+    """Normalize a passphrase for comparison.
 
     Parameters
     ----------
-    route : str
-        Route string such as ``"ABBAB"``.
+    text : str
+        Raw passphrase text from the model or manifest.
 
     Returns
     -------
     str
-        Prompt instructing the model to traverse the route via MCP.
+        Lowercased words, with commas treated as separators.
     """
-    dashed = "-".join(route)
-    return (
-        "Use the clue_tree MCP tools to check the entry skills, follow route "
-        f"{dashed} one step at a time, and return only the final 5-word sequence."
-    )
+    return " ".join(text.replace(",", " ").split()).lower()
 
 
 def _parse_json_events(stdout: str) -> list[dict[str, object]]:
@@ -361,6 +472,7 @@ def run_trial(
     model: str,
     route: str,
     seed: int,
+    providers: dict[str, object],
     show_session: bool = False,
     include_system: bool = False,
 ) -> bool:
@@ -376,6 +488,8 @@ def run_trial(
         5-character route consisting of ``'A'`` and ``'B'``.
     seed : int
         Seed used to generate unique skill names and shuffled words.
+    providers : dict[str, object]
+        User OpenCode providers copied into the isolated trial config.
     show_session : bool, default=False
         Whether to print the exported OpenCode session transcript.
     include_system : bool, default=False
@@ -426,6 +540,7 @@ def run_trial(
         }
         config = {
             "$schema": "https://opencode.ai/config.json",
+            "provider": providers,
             "mcp": {"servers": mcp_servers},
             "permissions": [
                 {"action": "*", "resource": "*", "effect": "deny"},
@@ -442,7 +557,7 @@ def run_trial(
             encoding="utf-8",
         )
 
-        prompt = _format_route_prompt(route)
+        prompt = format_route_prompt(route)
         proc = subprocess.run(
             [
                 "opencode",
@@ -470,7 +585,7 @@ def run_trial(
             session_path,
         )
         actual_raw = _extract_agent_response(events) or proc.stdout
-        actual_passphrase = " ".join(actual_raw.split()).lower()
+        actual_passphrase = _normalize_passphrase(actual_raw)
 
         trace_events = (
             [
@@ -487,7 +602,7 @@ def run_trial(
             if event.get("tool") == "read_skill"
         ]
 
-        passphrase_ok = actual_passphrase == expected_passphrase.lower()
+        passphrase_ok = actual_passphrase == _normalize_passphrase(expected_passphrase)
         exact_path_ok = actual_path == expected_path
         passed = proc.returncode == 0 and passphrase_ok and exact_path_ok
         status = "PASS" if passed else "FAIL"
@@ -529,8 +644,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--model",
-        default=DEFAULT_MODEL,
-        help="OpenCode model selector (provider/model#variant).",
+        default=None,
+        help=(
+            "OpenCode model selector (provider/model#variant). "
+            "Defaults to the local llama.cpp model currently loaded."
+        ),
     )
     parser.add_argument(
         "--trials",
@@ -562,15 +680,19 @@ def main() -> None:
     else:
         normalized_route = None
 
+    providers = _load_user_providers()
+    model = args.model or _resolve_local_model(providers)
+
     passed_count = 0
     for trial in range(1, args.trials + 1):
         route = normalized_route or "".join(random.choice("AB") for _ in range(5))
         seed = secrets.randbelow(1_000_000_000)
         if run_trial(
             trial=trial,
-            model=args.model,
+            model=model,
             route=route,
             seed=seed,
+            providers=providers,
             show_session=args.show_session,
             include_system=args.include_system,
         ):

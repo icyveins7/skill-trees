@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from generate import build_tree
+from prompt import format_route_prompt
 
 BASE_DIR = Path(__file__).resolve().parent
 REPO_ROOT = BASE_DIR.parent.parent
@@ -49,26 +50,6 @@ def _discover_mcp_names(cwd: Path) -> list[str]:
         if match:
             names.append(match.group(1))
     return names
-
-
-def _format_route_prompt(route: str) -> str:
-    """Build the single-shot prompt for a 5-step A/B route.
-
-    Parameters
-    ----------
-    route : str
-        Route string such as ``"ABBAB"``.
-
-    Returns
-    -------
-    str
-        Prompt instructing the model to traverse the route via MCP.
-    """
-    dashed = "-".join(route)
-    return (
-        "Use the clue_tree MCP tools to check the entry skills, follow route "
-        f"{dashed} one step at a time, and return only the final 5-word sequence."
-    )
 
 
 def _extract_agent_response(session_data: dict[str, object]) -> str:
@@ -257,7 +238,7 @@ def run_trial(
             encoding="utf-8",
         )
 
-        prompt = _format_route_prompt(route)
+        prompt = format_route_prompt(route)
         proc = subprocess.run(
             [
                 "devin",

@@ -1,0 +1,25 @@
+"""Shared clue-tree evaluation prompt."""
+
+from __future__ import annotations
+
+
+def format_route_prompt(route: str) -> str:
+    """Build the single-shot prompt for a 5-step A/B route.
+
+    Parameters
+    ----------
+    route : str
+        Route string such as ``"ABBAB"``.
+
+    Returns
+    -------
+    str
+        Prompt instructing the model to traverse the route via MCP.
+    """
+    dashed = "-".join(route)
+    return (
+        "Use the clue_tree MCP tools to check the entry skills, follow route "
+        f"{dashed} one step at a time, and return only the final 5-word sequence. "
+        "List the entry skills, read only the start that matches the first letter, "
+        "then at each node choose the child for the next route letter."
+    )
