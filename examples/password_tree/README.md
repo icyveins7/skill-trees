@@ -16,15 +16,18 @@ The Devin runs below used **20 freshly generated trials** each (random 5-step `A
 
 ## GPT 6 Luna No Thinking (Devin)
 
-- **Score**: **12 / 20 passed** (60%)
-- **Tree mechanics**: **20 / 20** runs executed `list_entry_skills` followed by exactly 5 sequential `read_skill` calls (levels 1 → 5) with zero skipped levels, zero backtracking, and accurate 5-word recall for the leaf reached.
-- **Failure pattern (8 / 20)**: Every failure started cleanly on step 1, then flipped step 2 (repeating the step-1 letter instead of switching on `AB...` or `BA...` routes; e.g. `ABABA → AABAA` ×3, `ABAAA → AABAA` ×2, `ABAAB → AABAB`, `BABBB → BBABB`, `ABABB → AAABB`). Routes that began with `AA...` or `BB...` passed 100% of the time.
+- **Baseline dashed prompt**: **12 / 20 passed** (60%). All 20 runs executed `list_entry_skills` followed by 5 sequential `read_skill` calls, and all 8 misses flipped step 2 on `AB...` or `BA...` routes (`ABABA → AABAA` ×3, `ABAAA → AABAA` ×2, `ABAAB → AABAB`, `BABBB → BBABB`, `ABABB → AAABB`).
+- **Shared protocol + format hints**: **15 / 20 passed** (75%). All 5 misses flipped step 2 on `AB...` routes (`ABBAB → AABAB` ×2, `ABBBA → AABBA`, `ABABB → AAABB`, `ABBBB → AABBB`).
+- **Final prompt (with step-1 rule + symmetric `A-B` / `B-A` examples)**: **19 / 20 passed** (95%). Zero step-2 flips (`3/3` `AB...` and `4/4` `BA...` passed); the single miss was `BBAAA → BBBAA` at step 3.
 
 ## GPT 6 Luna XHigh Thinking (Devin)
 
-- **Score**: **18 / 20 passed** (90%)
-- **Tree mechanics**: **20 / 20** runs executed `list_entry_skills` followed by exactly 5 sequential `read_skill` calls with zero skipped levels, zero backtracking, zero safety refusals, and accurate 5-word recall for the leaf reached.
-- **Failure pattern (2 / 20)**: Both misses occurred on `AABBA` routes where the model walked `AAABA` (continuing `A` at step 3 instead of switching to `B`).
+- **Baseline dashed prompt**: **18 / 20 passed** (90%). All 20 runs walked 5 steps cleanly; both misses occurred on `AABBA` routes walked as `AAABA`.
+- **Shared protocol + format hints**: **18 / 20 passed** (90%). Both misses flipped step 2 on `AB...` routes (`ABAAA → AABAA`, `ABBBB → AABBB`).
+- **Prompt iterations on `xhigh`**:
+  - Adding the step-1 clarification with only an `A-B-...` example scored **20 / 20** then **19 / 20** (39 / 40; `5/5` `AB...` passed, 1 mirror miss on `BABAB → BBABA`).
+  - Replacing the example with explicit 1st–5th step numbering scored **18 / 20** (`AABBA → AAABA`, `ABAAA → AABAA`).
+- **Final prompt (with step-1 rule + symmetric `A-B` / `B-A` examples)**: **60 / 60 passed** (100%) across three independent 20-trial runs (`20/20`, `20/20`, `20/20`), including every `AB...` and `BA...` route.
 
 ## MiniCPM5-15B-A2.5B (OpenCode)
 
@@ -70,10 +73,10 @@ After the protocol prompt, we tried two separate format hints. Each kept the das
 
 6. **Strict format rule.** We instead appended `Your final reply must be exactly five lowercase words separated by single spaces, with no markdown, labels, or extra text.` That run also scored **20 / 20** officially.
 
-The shared prompt now includes both hints. `eval_devin.py` and `eval_opencode.py` import it from `prompt.py`:
+The shared prompt now includes the step-1 clarification and symmetric examples on top of both format hints. `eval_devin.py` and `eval_opencode.py` import it from `prompt.py`:
 
 ```text
-Use the clue_tree MCP tools to check the entry skills, follow route A-B-A-B-A one step at a time, and return only the final 5-word sequence. List the entry skills, read only the start that matches the first letter, then at each node choose the child for the next route letter. Example final reply: violet river stone cloud maple. Your final reply must be exactly five lowercase words separated by single spaces, with no markdown, labels, or extra text.
+Use the clue_tree MCP tools to check the entry skills, follow route A-B-A-B-A one step at a time, and return only the final 5-word sequence. List the entry skills, read only the entry skill that matches the first letter, then at each node choose the child for the next route letter. The entry skill you read IS step 1 (the first letter). For example, on A-B-..., start-a completes step 1 (A) so step 2 is choice B; on B-A-..., start-b completes step 1 (B) so step 2 is choice A. Example final reply: violet river stone cloud maple. Your final reply must be exactly five lowercase words separated by single spaces, with no markdown, labels, or extra text.
 ```
 
 Each trial substitutes its own random route for the example `A-B-A-B-A`.

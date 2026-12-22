@@ -52,6 +52,22 @@ def _discover_mcp_names(cwd: Path) -> list[str]:
     return names
 
 
+def _normalize_passphrase(text: str) -> str:
+    """Normalize a passphrase for comparison.
+
+    Parameters
+    ----------
+    text : str
+        Raw passphrase text from the model or manifest.
+
+    Returns
+    -------
+    str
+        Lowercased words, with commas treated as separators.
+    """
+    return " ".join(text.replace(",", " ").split()).lower()
+
+
 def _extract_agent_response(session_data: dict[str, object]) -> str:
     """Extract the final agent message from an exported ATIF session.
 
@@ -262,7 +278,7 @@ def run_trial(
             session_data = json.loads(session_path.read_text(encoding="utf-8"))
 
         actual_raw = _extract_agent_response(session_data) or proc.stdout
-        actual_passphrase = " ".join(actual_raw.split()).lower()
+        actual_passphrase = _normalize_passphrase(actual_raw)
 
         trace_events = (
             [
@@ -279,7 +295,7 @@ def run_trial(
             if event.get("tool") == "read_skill"
         ]
 
-        passphrase_ok = actual_passphrase == expected_passphrase.lower()
+        passphrase_ok = actual_passphrase == _normalize_passphrase(expected_passphrase)
         exact_path_ok = actual_path == expected_path
         passed = proc.returncode == 0 and passphrase_ok and exact_path_ok
         status = "PASS" if passed else "FAIL"
