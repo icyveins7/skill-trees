@@ -19,13 +19,14 @@ def format_route_prompt(route: str) -> str:
     dashed = "-".join(route)
     return (
         "Use the clue_tree MCP tools to check the entry skills, follow route "
-        f"{dashed} one step at a time, and return only the final 5-word sequence. "
-        "List the entry skills, read only the entry skill that matches the first "
-        "letter, then at each node choose the child for the next route letter. "
-        "The entry skill you read IS step 1 (the first letter). For example, on "
-        "A-B-..., start-a completes step 1 (A) so step 2 is choice B; on B-A-..., "
-        "start-b completes step 1 (B) so step 2 is choice A. "
-        "Example final reply: violet river stone cloud maple. "
-        "Your final reply must be exactly five lowercase words separated by "
-        "single spaces, with no markdown, labels, or extra text."
+        f"{dashed} one step at a time, and return the 5-word sequence. "
+        "First call list_entry_skills and write out the 5 route letters "
+        "numbered 1 through 5 from left to right. "
+        "Read only the entry skill matching step 1, then at each node choose "
+        "the child matching the next step number (2 through 5), writing a short "
+        "marker like [2/5] before each read_skill call. "
+        "In your final reply, leave a blank line after any working and place "
+        "the answer on the very last line as five lowercase words separated by "
+        "single spaces, with no markdown, labels, or anything after it. "
+        "Example final line: violet river stone cloud maple."
     )

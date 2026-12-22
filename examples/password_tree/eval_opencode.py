@@ -203,7 +203,7 @@ def _discover_mcp_names(cwd: Path, env: dict[str, str]) -> list[str]:
 
 
 def _normalize_passphrase(text: str) -> str:
-    """Normalize a passphrase for comparison.
+    """Normalize the final non-empty line of a passphrase for comparison.
 
     Parameters
     ----------
@@ -213,9 +213,12 @@ def _normalize_passphrase(text: str) -> str:
     Returns
     -------
     str
-        Lowercased words, with commas treated as separators.
+        Lowercased words from the final non-empty line, treating commas as
+        separators.
     """
-    return " ".join(text.replace(",", " ").split()).lower()
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    final_line = lines[-1] if lines else ""
+    return " ".join(final_line.replace(",", " ").split()).lower()
 
 
 def _parse_json_events(stdout: str) -> list[dict[str, object]]:

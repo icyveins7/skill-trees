@@ -27,9 +27,7 @@ DEFAULT_MANIFEST_PATH = BASE_DIR / "manifest.json"
 
 
 def _node_name(code: str, seed: int) -> str:
-    """Return a non-guessable skill name for levels 2+ and clear entry names."""
-    if len(code) == 1:
-        return f"start-{code.lower()}"
+    """Return a non-guessable skill name for any node in the tree."""
     digest = hashlib.sha256(f"{seed}:{code}".encode()).hexdigest()[:6]
     return f"skill-{digest}"
 
@@ -83,11 +81,7 @@ def build_tree(
         name = node_names[code]
         word = node_words[code]
         choice = code[-1]
-
-        if level == 1:
-            description = f"Start at branch {choice}."
-        else:
-            description = f"Step {level}: choice {choice}."
+        description = f"Step {level}: choice {choice}."
 
         if level < depth:
             links = [node_names[f"{code}A"], node_names[f"{code}B"]]

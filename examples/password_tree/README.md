@@ -4,11 +4,11 @@ This example builds a 5-level binary tree of `SKILL.md` files (62 skills total) 
 
 ## Idea and What It Tests
 
-- **Setup**: Each run generates a fresh 5-level binary tree (`generate.py`) with two named entry skills (`start-a`, `start-b`) and opaque, hash-derived names (`skill-<6-hex>`) for levels 2–5. Each node holds one shuffled clue word, and `SkillTreeServer` runs via `server.py` with `allow_search=False` and `expose_entry_skills=True` (so `read_skill` only reveals the `name` and `description` of directly linked children, never deeper links or bodies).
+- **Setup**: Each run generates a fresh 5-level binary tree (`generate.py`) with opaque, hash-derived names (`skill-<6-hex>`) across all 5 levels. Level-1 entry skills are exposed via `list_entry_skills` (returning `name` and `description`), each node holds one shuffled clue word, and `SkillTreeServer` runs via `server.py` with `allow_search=False` and `expose_entry_skills=True` (so `read_skill` only reveals the `name` and `description` of directly linked children, never deeper links or bodies).
 - **Isolation**: `eval_devin.py` runs each trial inside a fresh temporary workspace with external config imports turned off, all other MCP servers disabled, and built-in `read`/`edit`/`grep`/`glob`/`exec` tools denied.
 - **What is judged**:
   1. **Tree adherence (`exact_path_ok`)**: Did the model start at the entry skills and take the exact 5 `read_skill` calls for the requested `A`/`B` route without skipping levels or taking detours?
-  2. **Output fidelity (`passphrase_ok`)**: Did the model collect and return all 5 clue words in exact traversal order?
+  2. **Output fidelity (`passphrase_ok`)**: Did the final non-empty line match all 5 clue words in exact traversal order?
 
 # Results
 
@@ -27,7 +27,13 @@ The Devin runs below used **20 freshly generated trials** each (random 5-step `A
 - **Prompt iterations on `xhigh`**:
   - Adding the step-1 clarification with only an `A-B-...` example scored **20 / 20** then **19 / 20** (39 / 40; `5/5` `AB...` passed, 1 mirror miss on `BABAB → BBABA`).
   - Replacing the example with explicit 1st–5th step numbering scored **18 / 20** (`AABBA → AAABA`, `ABAAA → AABAA`).
-- **Final prompt (with step-1 rule + symmetric `A-B` / `B-A` examples)**: **60 / 60 passed** (100%) across three independent 20-trial runs (`20/20`, `20/20`, `20/20`), including every `AB...` and `BA...` route.
+  - **Symmetric `A-B` / `B-A` examples**: **60 / 60 passed** (100%) across three independent 20-trial runs (`20/20`, `20/20`, `20/20`), though the hardcoded `A-B` / `B-A` examples risked over-fitting the prompt.
+- **More general visible-tracking approach (without `A-B`/`B-A` examples)**:
+  - Asking the model to emit visible step markers (`[k/5: X]`) before each `read_skill` call and placing the final answer on the last line scored **18 / 20** (`ABAAA → AAAAA`, `ABAAB → AABAB`) with `start-a`/`start-b` entry names.
+  - Adding an upfront instruction for the model to write out the 5 route letters numbered `1..5` alongside `list_entry_skills` plus `[k/5]` markers scored **20 / 20** and **19 / 20** (**20 / 20** right answer; 1 self-corrected hex typo `skill-8e6d6e → skill-8e6d2e`).
+- **Uniform hex entry skills (`list_entry_skills` returning YAML summaries + `Step 1: choice A.`/`B.`)**:
+  - Visible `[k/5: X]` markers alone: **19 / 20 passed** (`5/5` `AB...` passed; 1 miss on `AABAB → ABABA`).
+  - Numbered `1..5` route table + `[k/5]` markers (current `prompt.py`): **20 / 20 passed**.
 
 ## MiniCPM5-15B-A2.5B (OpenCode)
 
@@ -73,10 +79,10 @@ After the protocol prompt, we tried two separate format hints. Each kept the das
 
 6. **Strict format rule.** We instead appended `Your final reply must be exactly five lowercase words separated by single spaces, with no markdown, labels, or extra text.` That run also scored **20 / 20** officially.
 
-The shared prompt now includes the step-1 clarification and symmetric examples on top of both format hints. `eval_devin.py` and `eval_opencode.py` import it from `prompt.py`:
+The shared prompt now uses the upfront numbered route table, per-step `[k/5]` visible markers, and last-line answer formatting without any `A-B`/`B-A` route examples. `eval_devin.py` and `eval_opencode.py` import it from `prompt.py`:
 
 ```text
-Use the clue_tree MCP tools to check the entry skills, follow route A-B-A-B-A one step at a time, and return only the final 5-word sequence. List the entry skills, read only the entry skill that matches the first letter, then at each node choose the child for the next route letter. The entry skill you read IS step 1 (the first letter). For example, on A-B-..., start-a completes step 1 (A) so step 2 is choice B; on B-A-..., start-b completes step 1 (B) so step 2 is choice A. Example final reply: violet river stone cloud maple. Your final reply must be exactly five lowercase words separated by single spaces, with no markdown, labels, or extra text.
+Use the clue_tree MCP tools to check the entry skills, follow route A-B-A-B-A one step at a time, and return the 5-word sequence. First call list_entry_skills and write out the 5 route letters numbered 1 through 5 from left to right. Read only the entry skill matching step 1, then at each node choose the child matching the next step number (2 through 5), writing a short marker like [2/5] before each read_skill call. In your final reply, leave a blank line after any working and place the answer on the very last line as five lowercase words separated by single spaces, with no markdown, labels, or anything after it. Example final line: violet river stone cloud maple.
 ```
 
 Each trial substitutes its own random route for the example `A-B-A-B-A`.

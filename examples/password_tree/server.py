@@ -13,8 +13,8 @@ from skilltrees import SkillIndex, SkillTreeServer
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_SKILLS_DIR = BASE_DIR / "skills"
+DEFAULT_MANIFEST_PATH = BASE_DIR / "manifest.json"
 DEFAULT_TRACE_PATH = BASE_DIR / "trace.jsonl"
-ENTRY_SKILLS: tuple[str, str] = ("start-a", "start-b")
 
 
 class TracedSkillTreeServer(SkillTreeServer):
@@ -62,11 +62,16 @@ class TracedSkillTreeServer(SkillTreeServer):
             with self.trace_path.open("a", encoding="utf-8") as stream:
                 stream.write(f"{line}\n")
 
-    def list_entry_skills(self) -> list[str]:
-        """List entry skills and record the call."""
-        names = super().list_entry_skills()
-        self._record({"tool": "list_entry_skills", "result": names})
-        return names
+    def list_entry_skills(self) -> str:
+        """List entry skills with descriptions and record the call."""
+        response = super().list_entry_skills()
+        self._record(
+            {
+                "tool": "list_entry_skills",
+                "result": list(self.index.entry_skill_names),
+            }
+        )
+        return response
 
     def read_skill(self, name: str) -> str:
         """Read a skill, log the requested name, and return its formatted body.
@@ -99,6 +104,7 @@ class TracedSkillTreeServer(SkillTreeServer):
 
 def create_server(
     skills_dir: Path = DEFAULT_SKILLS_DIR,
+    manifest_path: Path | None = None,
     trace_path: Path | None = DEFAULT_TRACE_PATH,
 ) -> TracedSkillTreeServer:
     """Load the password tree index and return a configured traced server.
@@ -107,6 +113,9 @@ def create_server(
     ----------
     skills_dir : Path, default=DEFAULT_SKILLS_DIR
         Directory containing the generated password tree skills.
+    manifest_path : Path | None, default=None
+        Manifest JSON containing ``entry_skill_names``. Defaults to
+        ``skills_dir.parent / "manifest.json"``.
     trace_path : Path | None, default=DEFAULT_TRACE_PATH
         Optional JSONL trace file path.
 
@@ -115,13 +124,26 @@ def create_server(
     TracedSkillTreeServer
         Configured MCP server ready to run.
     """
-    index = SkillIndex(skills_dir, entry_skill_names=ENTRY_SKILLS)
+    resolved_manifest = (
+        manifest_path
+        if manifest_path is not None
+        else skills_dir.parent / "manifest.json"
+    )
+    manifest = json.loads(resolved_manifest.read_text(encoding="utf-8"))
+    entry_skill_names = manifest["entry_skill_names"]
+    index = SkillIndex(skills_dir, entry_skill_names=entry_skill_names)
     return TracedSkillTreeServer(index, trace_path=trace_path)
 
 
 if __name__ == "__main__":
     skills_env = os.environ.get("PASSWORD_TREE_SKILLS_DIR")
     skills_dir = Path(skills_env) if skills_env else DEFAULT_SKILLS_DIR
+    manifest_env = os.environ.get("PASSWORD_TREE_MANIFEST_PATH")
+    manifest_path = Path(manifest_env) if manifest_env else None
     trace_env = os.environ.get("PASSWORD_TREE_TRACE_PATH")
     trace_path = Path(trace_env) if trace_env else DEFAULT_TRACE_PATH
-    create_server(skills_dir=skills_dir, trace_path=trace_path).mcp.run()
+    create_server(
+        skills_dir=skills_dir,
+        manifest_path=manifest_path,
+        trace_path=trace_path,
+    ).mcp.run()
