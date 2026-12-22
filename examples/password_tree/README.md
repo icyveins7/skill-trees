@@ -12,7 +12,7 @@ This example builds a 5-level binary tree of `SKILL.md` files (62 skills total) 
 
 # Results
 
-The Devin runs below used **20 freshly generated trials** each (random 5-step `A`/`B` route and fresh seed per trial) with `eval_devin.py`. The OpenCode MiniCPM runs follow after those.
+The Devin runs below used **20 freshly generated trials** each (random 5-step `A`/`B` route and fresh seed per trial) with `eval_devin.py`. The OpenCode local-model runs follow after those.
 
 ## GPT 6 Luna No Thinking (Devin)
 
@@ -78,6 +78,25 @@ After the protocol prompt, we tried two separate format hints. Each kept the das
 5. **Example final reply.** We appended `Example final reply: violet river stone cloud maple`. Those five words are not in the tree vocabulary. MiniCPM scored **20 / 20** officially, then **20 / 20** again on a second run.
 
 6. **Strict format rule.** We instead appended `Your final reply must be exactly five lowercase words separated by single spaces, with no markdown, labels, or extra text.` That run also scored **20 / 20** officially.
+
+### After the Luna prompt changes
+
+The later prompt and tree changes were aimed at raising Luna's score. MiniCPM was rerun on those setups. A temporary rollback to the earlier combined format-hint prompt still scored **20 / 20** on the same MiniCPM setup.
+
+| Setup | Trials | Official score | Correct 5-word output |
+|---|---|---|---|
+| Step-1 rule + symmetric `A-B` / `B-A` examples | 20 | 12 / 20 | 12 / 20 |
+| Current hex entries + numbered tracking | 20 | 14 / 20 | 16 / 20 |
+
+7. **Step-1 rule and symmetric `A-B` / `B-A` examples.** After that prompt change, MiniCPM scored **12 / 20**. Every miss also returned the wrong 5 words. One trial never called the `clue_tree` tools. The other seven walked the wrong branch, often by reusing the letter of the step just finished. One trial restated `ABBBA` as `A-B-B-A`, and another treated the truncated `A-B-...` / `B-A-...` examples as a possible 4-letter route.
+
+8. **Current hex entries and visible tracking.** On the current prompt and hex entry skills, MiniCPM scored **14 / 20** officially and returned the correct last-line 5 words on **16 / 20** trials. The two extra official misses returned the right words after also reading the unused hex entry skill. The four wrong answers were `BBBAA → BBBBB`, `AAAAB → AAAAA`, `BAAAA → BBAAA`, and `AABAA → AAAAA`. Those trials printed the wrong `[k/5]` markers and then walked the letters they had just emitted.
+
+## Ternary-Bonsai-2.5-27B (OpenCode)
+
+These runs used `eval_opencode.py` with the locally hosted Ternary-Bonsai-2.5-27B model and the current shared prompt. The runs passed `--model llamacpplocal/prism/Ternary-Bonsai-2.5-27B`.
+
+On two independent 20-trial runs, the 27B model scored **20 / 20**, then **20 / 20** again (**40 / 40**). Every trial passed both the exact path and the 5-word answer.
 
 The shared prompt now uses the upfront numbered route table, per-step `[k/5]` visible markers, and last-line answer formatting without any `A-B`/`B-A` route examples. `eval_devin.py` and `eval_opencode.py` import it from `prompt.py`:
 
