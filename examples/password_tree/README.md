@@ -51,16 +51,29 @@ The dashed baseline official score was recorded before comma stripping. Trial 14
 
 3. **Action wording — did not beat dashes.** Rewriting the route as `Start at B. Then choose A. ...` recovered some of the numbered-list loss, but correct outputs were still only 15 / 20. Extra entry reads remained common, and the wrong answers were still route-tracking slips.
 
-4. **Dashed route plus protocol — current prompt.** We kept the dashed route and added: `list the entry skills, read only the start that matches the first letter, then at each node choose the child for the next route letter.` Across two independent 20-trial runs, MiniCPM returned the correct 5 words on **40 / 40** trials and stayed on the requested branch.
-
-`eval_devin.py` and `eval_opencode.py` both import this prompt from `prompt.py`:
-
-```text
-Use the clue_tree MCP tools to check the entry skills, follow route A-B-A-B-A one step at a time, and return only the final 5-word sequence. List the entry skills, read only the start that matches the first letter, then at each node choose the child for the next route letter.
-```
-
-Each trial substitutes its own random route for the example `A-B-A-B-A`.
+4. **Dashed route plus protocol.** We kept the dashed route and added: `list the entry skills, read only the start that matches the first letter, then at each node choose the child for the next route letter.` Across two independent 20-trial runs, MiniCPM returned the correct 5 words on **40 / 40** trials and stayed on the requested branch.
 
 ### Remaining official-score misses
 
 The two protocol runs scored 11 / 20 and 14 / 20 officially. Those misses were extra wording around a correct answer: the model often wrapped the right five words in markdown or a walkthrough, despite “return only the final 5-word sequence.” One trial also mistyped a skill name, then recovered and still returned the right words.
+
+### Format hints for the official score
+
+After the protocol prompt, we tried two separate format hints. Each kept the dashed route and protocol sentence, and changed only the final-reply instruction.
+
+| Format hint | Trials | Official score |
+|---|---|---|
+| Example final reply | 40 | **40 / 40** |
+| Strict format rule | 20 | **20 / 20** |
+
+5. **Example final reply.** We appended `Example final reply: violet river stone cloud maple`. Those five words are not in the tree vocabulary. MiniCPM scored **20 / 20** officially, then **20 / 20** again on a second run.
+
+6. **Strict format rule.** We instead appended `Your final reply must be exactly five lowercase words separated by single spaces, with no markdown, labels, or extra text.` That run also scored **20 / 20** officially.
+
+The shared prompt now includes both hints. `eval_devin.py` and `eval_opencode.py` import it from `prompt.py`:
+
+```text
+Use the clue_tree MCP tools to check the entry skills, follow route A-B-A-B-A one step at a time, and return only the final 5-word sequence. List the entry skills, read only the start that matches the first letter, then at each node choose the child for the next route letter. Example final reply: violet river stone cloud maple. Your final reply must be exactly five lowercase words separated by single spaces, with no markdown, labels, or extra text.
+```
+
+Each trial substitutes its own random route for the example `A-B-A-B-A`.
