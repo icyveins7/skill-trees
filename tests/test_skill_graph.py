@@ -122,20 +122,30 @@ class SkillIndexTests(unittest.TestCase):
         self.assertEqual(index.entry_skill_names, ("beta", "gamma"))
         index.entry_skill_names = [*index.entry_skill_names, "alpha"]
         self.assertEqual(index.entry_skill_names, ("beta", "gamma", "alpha"))
+        self.assertEqual(
+            index.entry_skills,
+            (index.get("beta"), index.get("gamma"), index.get("alpha")),
+        )
 
-    def test_list_entry_skills_returns_name_lists(self) -> None:
-        """Return configured entry names and an empty list when unset."""
-        self.write_skill("a", "alpha", "Alpha skill", "Alpha body")
+    def test_list_entry_skills_returns_summaries(self) -> None:
+        """Return YAML entry metadata or a message when unset."""
+        self.write_skill("a", "alpha", "Alpha skill", "Alpha body", ("beta",))
         self.write_skill("b", "beta", "Beta skill", "Beta body")
         index = SkillIndex(self.skills_dir)
         server = SkillTreeServer(index, expose_entry_skills=True)
 
-        self.assertEqual(self.call_tool(server, "list_entry_skills"), [])
-        index.entry_skill_names = ["beta", "alpha"]
         self.assertEqual(
             self.call_tool(server, "list_entry_skills"),
-            ["beta", "alpha"],
+            "No entry skills configured.",
         )
+        index.entry_skill_names = ["beta", "alpha"]
+        response = self.call_tool(server, "list_entry_skills")
+        self.assertIn("name: beta", response)
+        self.assertIn("description: Beta skill", response)
+        self.assertIn("name: alpha", response)
+        self.assertIn("description: Alpha skill", response)
+        self.assertNotIn("links:", response)
+        self.assertLess(response.index("name: beta"), response.index("name: alpha"))
 
     def test_invalid_entry_skills_are_rejected(self) -> None:
         """Reject entry names that are missing or duplicated."""
@@ -539,7 +549,9 @@ class SkillIndexTests(unittest.TestCase):
         self.assertNotIn("Beta body", response)
 
         index.entry_skill_names = ["GAMMA"]
-        self.assertEqual(self.call_tool(server, "list_entry_skills"), ["gamma"])
+        entry_response = self.call_tool(server, "list_entry_skills")
+        self.assertIn("name: gamma", entry_response)
+        self.assertIn("description: Gamma skill", entry_response)
         alone = self.call_tool(server, "read_skill", {"name": "GAMMA"})
         self.assertNotIn("choose another configured entry skill", alone)
 

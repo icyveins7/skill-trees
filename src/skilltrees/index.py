@@ -141,6 +141,21 @@ class SkillIndex:
         return self._entry_skill_names
 
     @property
+    def entry_skills(self) -> tuple[Skill, ...]:
+        """Return explicitly selected entry skills in selection order.
+
+        Returns
+        -------
+        tuple[Skill, ...]
+            Entry skills in selection order.
+
+        See Also
+        --------
+        entry_skill_names : Return or set entry skills by name.
+        """
+        return tuple(self._skills[name] for name in self._entry_skill_names)
+
+    @property
     def skills(self) -> dict[str, Skill]:
         """Return all indexed skills keyed by declared name.
 

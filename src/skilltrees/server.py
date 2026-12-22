@@ -116,15 +116,19 @@ class SkillTreeServer:
             for skill in matches
         ]
 
-    def list_entry_skills(self) -> list[str]:
-        """List explicitly selected entry skill names.
+    def list_entry_skills(self) -> str:
+        """List explicitly selected entry skills with their descriptions.
 
         Returns
         -------
-        list[str]
-            Configured entry skill names.
+        str
+            YAML list of entry skill names and descriptions, or a message
+            when no entry skills are configured.
         """
-        return list(self.index.entry_skill_names)
+        summaries = [skill.summary() for skill in self.index.entry_skills]
+        if not summaries:
+            return "No entry skills configured."
+        return self._format_summaries(summaries)
 
     @staticmethod
     def _format_summaries(summaries: list[SkillSummary]) -> str:
