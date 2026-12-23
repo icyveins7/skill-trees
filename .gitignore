@@ -10,3 +10,7 @@ examples/password_tree/skills/
 examples/password_tree/manifest.json
 examples/password_tree/trace.jsonl
 examples/password_tree/failures/
+examples/password_tree_search/skills/
+examples/password_tree_search/manifest.json
+examples/password_tree_search/trace.jsonl
+examples/password_tree_search/failures/
