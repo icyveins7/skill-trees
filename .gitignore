@@ -14,3 +14,7 @@ examples/password_tree_search/skills/
 examples/password_tree_search/manifest.json
 examples/password_tree_search/trace.jsonl
 examples/password_tree_search/failures/
+examples/password_tree_search_options/skills/
+examples/password_tree_search_options/manifest.json
+examples/password_tree_search_options/trace.jsonl
+examples/password_tree_search_options/failures/

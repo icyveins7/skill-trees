@@ -353,6 +353,8 @@ def _save_failure(
     start_keyword: str,
     seed: int,
     allow_cycles: bool,
+    passphrase_ok: bool,
+    exact_path_ok: bool,
     expected_passphrase: str,
     actual_passphrase: str,
     expected_path: list[str],
@@ -365,7 +367,7 @@ def _save_failure(
     trace_path: Path,
     manifest_path: Path,
 ) -> Path:
-    """Persist artifacts from a failed trial for post-mortem inspection.
+    """Persist artifacts from a failed or non-exact trial for inspection.
 
     Parameters
     ----------
@@ -377,6 +379,10 @@ def _save_failure(
         Random seed used to generate the trial's graph.
     allow_cycles : bool
         Whether purely random transitions were enabled.
+    passphrase_ok : bool
+        Whether the final 5-word output matched.
+    exact_path_ok : bool
+        Whether ``read_skill`` calls matched ``expected_path`` exactly.
     expected_passphrase : str
         Expected 5-word passphrase.
     actual_passphrase : str
@@ -403,11 +409,12 @@ def _save_failure(
     Returns
     -------
     Path
-        Directory containing the saved failure artifacts.
+        Directory containing the saved artifacts.
     """
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     mode = "cycles" if allow_cycles else "nocycles"
-    dest = FAILURES_DIR / f"{stamp}_trial{trial}_{mode}_{start_keyword}_seed{seed}"
+    suffix = "_diag" if passphrase_ok else ""
+    dest = FAILURES_DIR / f"{stamp}_trial{trial}_{mode}_{start_keyword}_seed{seed}{suffix}"
     dest.mkdir(parents=True, exist_ok=True)
 
     for src in (session_path, trace_path, manifest_path):
@@ -419,6 +426,8 @@ def _save_failure(
         "start_keyword": start_keyword,
         "seed": seed,
         "allow_cycles": allow_cycles,
+        "passphrase_ok": passphrase_ok,
+        "exact_path_ok": exact_path_ok,
         "expected_passphrase": expected_passphrase,
         "actual_passphrase": actual_passphrase,
         "expected_path": expected_path,
@@ -653,9 +662,11 @@ def run_trial(
             f"searches={len(actual_searches)} reads={len(actual_reads)}",
             flush=True,
         )
-        if not exact_path_ok and passed:
-            print(f"  [diag] expected_path: {expected_path}")
-            print(f"  [diag] actual_reads:  {actual_reads}")
+        extra_searches = len(actual_searches) != len(expected_path)
+        if passed and (not exact_path_ok or extra_searches):
+            if not exact_path_ok:
+                print(f"  [diag] expected_path: {expected_path}")
+                print(f"  [diag] actual_reads:  {actual_reads}")
             print(f"  [diag] searches:      {actual_searches}")
         if not passed:
             print(f"  expected_passphrase: {expected_passphrase}")
@@ -663,11 +674,14 @@ def run_trial(
             print(f"  expected_path:       {expected_path}")
             print(f"  actual_reads:        {actual_reads}")
             print(f"  actual_searches:     {actual_searches}")
+        if not passed or not exact_path_ok or extra_searches:
             saved_dir = _save_failure(
                 trial=trial,
                 start_keyword=start_keyword,
                 seed=seed,
                 allow_cycles=allow_cycles,
+                passphrase_ok=passphrase_ok,
+                exact_path_ok=exact_path_ok,
                 expected_passphrase=expected_passphrase,
                 actual_passphrase=actual_passphrase,
                 expected_path=expected_path,
@@ -680,7 +694,8 @@ def run_trial(
                 trace_path=trace_path,
                 manifest_path=manifest_path,
             )
-            print(f"  saved failure artifacts to: {saved_dir}", flush=True)
+            label = "failure" if not passed else "diagnostic"
+            print(f"  saved {label} artifacts to: {saved_dir}", flush=True)
 
         if show_session:
             _print_session(session_data, include_system)
